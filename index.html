@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="es-AR">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#171918" />
+    <title>Carrera de Bondis · Avenida 9 de Julio</title>
+    <meta
+      name="description"
+      content="Manejá un bondi por la 9 de Julio. Hacé las cuatro paradas, esquivá el tránsito y llegá a Retiro antes de que se termine el tiempo."
+    />
+    <link rel="icon" href="/flag.svg" type="image/svg+xml" />
+    <link rel="preload" as="image" href="/bondi-sunset.webp" />
+  </head>
+  <body data-mode="grid">
+    <header class="topbar">
+      <div class="top-inner">
+        <div class="brand" aria-label="Carrera de Bondis">
+          <span class="brand-mark" aria-hidden="true"
+            ><i></i><i></i><i></i></span
+          ><span>CARRERA DE <em>BONDIS</em></span>
+        </div>
+        <div class="header-actions">
+          <span class="solo"><span></span>Un jugador</span
+          ><span class="rule"></span>
+          <button
+            id="sound"
+            class="tool"
+            type="button"
+            title="Silenciar"
+            aria-label="Silenciar"
+            aria-pressed="true"
+          ></button>
+          <button
+            id="full"
+            class="tool"
+            type="button"
+            title="Pantalla completa"
+            aria-label="Pantalla completa"
+          ></button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <section
+        id="stage"
+        class="stage"
+        aria-label="Carrera por la avenida 9 de Julio"
+      >
+        <div id="render" class="render"></div>
+        <div
+          class="poster"
+          role="img"
+          aria-label="Un bondi rojo y crema de la línea 60 pasa por el Obelisco al atardecer."
+        ></div>
+        <div class="shade"></div>
+        <div class="intro">
+          <div class="event-meta">
+            <span class="event-ticket"
+              ><span class="checks" aria-hidden="true"></span>Carrera 01</span
+            ><span class="meta-line"></span>Contrarreloj
+          </div>
+          <h1><span>9 DE JULIO</span><strong>AL PALO</strong></h1>
+          <div class="location">
+            <i data-icon="pin"></i> Buenos Aires, Argentina
+          </div>
+          <p class="mission">Frená en las cuatro paradas y ganale al reloj.</p>
+          <button class="primary start" id="start">
+            <i data-icon="play"></i>Largar
+            <kbd class="enter-key">Enter ↵</kbd>
+          </button>
+        </div>
+        <div class="bus-tag"><i data-icon="bus"></i><span>Línea 60</span></div>
+        <div id="live-hud" class="live-hud" hidden>
+          <div class="race-top">
+            <div class="hud-time">
+              <small><i data-icon="timer"></i> Tiempo restante</small
+              ><b id="clock">37 s</b>
+            </div>
+            <div class="race-tools">
+              <button
+                id="horn"
+                class="hud-button"
+                aria-label="Tocar bocina"
+                title="Bocina (H)"
+              >
+                <i data-icon="horn"></i></button
+              ><button
+                id="pause"
+                class="hud-button"
+                aria-label="Pausar"
+                title="Pausar (Esc)"
+              >
+                <i data-icon="pause"></i>
+              </button>
+            </div>
+          </div>
+          <div
+            class="nav-arrow"
+            id="nav-arrow"
+            aria-label="Rumbo a la próxima parada"
+          >
+            <i></i>
+          </div>
+          <div id="stop-guide" class="stop-guide">
+            <small id="stop-label">Próxima parada</small
+            ><strong id="stop-name"></strong><span id="stop-order"></span>
+            <div id="dwell-bar" class="dwell-bar" hidden><i></i></div>
+          </div>
+          <div id="arcade-callout" class="arcade-callout" role="status"></div>
+          <div class="race-bottom">
+            <div class="distance-box">
+              <small>Recorrido</small
+              ><strong id="progress-text">0 / 4 paradas</strong>
+              <div class="track-bar"><i id="progress"></i></div>
+              <span id="on-board">3 a bordo</span>
+            </div>
+            <div class="speed-box">
+              <span id="speed">0</span><strong>km/h</strong>
+            </div>
+          </div>
+          <div id="impact" class="impact" aria-hidden="true"></div>
+        </div>
+        <div class="countdown" id="countdown" aria-live="assertive"></div>
+        <div class="touch-controls" id="touch" hidden>
+          <div>
+            <button data-drive="left" aria-label="Doblar a la izquierda">
+              <i data-icon="left"></i></button
+            ><button data-drive="right" aria-label="Doblar a la derecha">
+              <i data-icon="right"></i>
+            </button>
+          </div>
+          <div>
+            <button data-drive="brake" class="brake">Frená</button
+            ><button data-drive="gas" class="gas">Acelerá</button>
+          </div>
+        </div>
+        <div class="stage-modal" id="overlay" hidden>
+          <section
+            class="modal-sheet"
+            id="dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="dialog-title"
+            tabindex="-1"
+          ></section>
+        </div>
+      </section>
+      <div class="dashboard">
+        <section class="dash-card course-card" aria-labelledby="course-title">
+          <div class="card-head">
+            <h2 id="course-title"><i data-icon="route"></i>Recorrido</h2>
+            <span class="km-badge">3 km · 4 paradas</span>
+          </div>
+          <div class="course-content">
+            <div class="stops">
+              <div><i class="start-dot"></i>Constitución</div>
+              <div><i class="finish-dot"></i>Retiro</div>
+            </div>
+            <canvas
+              id="map"
+              aria-label="Mapa del recorrido entre Constitución y Retiro"
+              role="img"
+            ></canvas>
+          </div>
+        </section>
+        <section
+          class="dash-card controls-card"
+          aria-labelledby="controls-title"
+        >
+          <div class="card-head">
+            <h2 id="controls-title"><i data-icon="gamepad"></i>Al volante</h2>
+            <button
+              id="controls"
+              class="help"
+              title="Ver todos los controles"
+              aria-label="Ver todos los controles"
+            >
+              ?
+            </button>
+          </div>
+          <div class="key-groups">
+            <div>
+              <div><kbd>W</kbd></div>
+              <span>Acelerar</span>
+            </div>
+            <div>
+              <div><kbd>A</kbd><kbd>D</kbd></div>
+              <span>Doblar</span>
+            </div>
+            <div>
+              <div><kbd>S</kbd></div>
+              <span>Frenar</span>
+            </div>
+          </div>
+          <div class="touch-note">
+            <i data-icon="gamepad"></i>Tocá los pedales y las flechas para
+            manejar.
+          </div>
+        </section>
+        <section class="dash-card best-card" aria-labelledby="best-title">
+          <div class="card-head">
+            <h2 id="best-title"><i data-icon="trophy"></i>Mejor marca</h2>
+          </div>
+          <div class="best-digits" id="best">--:--,--</div>
+          <p id="best-info">Completá tu primer recorrido</p>
+        </section>
+      </div>
+      <footer>
+        <span class="footer-check" aria-hidden="true"></span
+        ><span>Buenos Aires <b>/</b> Argentina</span><i class="footer-line"></i
+        ><span class="edition"
+          ><kbd>H</kbd> Bocina <b>/</b> <kbd>Esc</kbd> Pausa</span
+        >
+      </footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

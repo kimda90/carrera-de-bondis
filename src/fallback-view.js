@@ -1,0 +1,802 @@
+import { STOPS, TRACK_LENGTH } from './race.js';
+import { busLivery, rearLivery, sideLivery } from './vehicles.js';
+
+const facades = [
+  '#e0ac7e',
+  '#a0bcad',
+  '#d78e78',
+  '#e0c69b',
+  '#a3b5b7',
+  '#d6abab',
+];
+const shops = [
+  'CAFÉ DEL SUR',
+  'KIOSCO',
+  'LIBRERÍA',
+  'ALMACÉN',
+  'BAR CENTRAL',
+  'PANADERÍA',
+];
+const OBELISCO = 1780;
+
+function paintBuilding(index) {
+  const floors = 2 + ((index * 7) % 4);
+  const image = document.createElement('canvas');
+  image.width = 384;
+  image.height = 90 + floors * 56;
+  const c = image.getContext('2d');
+  const rect = (x, y, w, h, color) => {
+    c.fillStyle = color;
+    c.fillRect(x, y, w, h);
+  };
+  rect(0, 0, image.width, image.height, facades[index]);
+  for (let row = 0; row < floors; row++) {
+    const y = 12 + row * 56;
+    for (let x = 12; x < 365; x += 47) {
+      rect(x, y, 31, 36, '#f5dcaa');
+      rect(x + 3, y + 3, 25, 30, '#536e77');
+      rect(x + 5, y + 5, 10, 12, '#829a9a');
+      rect(x + 16, y + 5, 9, 12, '#75898a');
+      rect(x - 2, y + 36, 35, 4, '#f1d3a0');
+      if (index % 3 === 0) rect(x - 3, y + 28, 37, 8, '#887c71');
+    }
+    rect(0, y + 44, 384, 2, '#efd2aa');
+  }
+  const base = image.height - 76;
+  rect(0, base - 5, 384, 5, '#f2d7ad');
+  for (let x = 6; x < 380; x += 48) {
+    rect(x, base + 18, 40, 58, '#3d5b62');
+    rect(x + 3, base + 20, 16, 24, '#6b8a88');
+  }
+  rect(0, base, 384, 24, ['#88483d', '#43766d', '#b78145'][index % 3]);
+  c.font = 'bold 17px Georgia, serif';
+  c.textAlign = 'center';
+  c.fillStyle = '#ffebbc';
+  c.fillText(shops[index], 192, base + 18);
+  rect(0, 0, 384, 8, '#f1dcb8');
+  rect(0, 8, 384, 4, '#b79f87');
+  return { image, height: 4.2 + 2.85 * floors };
+}
+
+export function createFallbackView(container, race) {
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute(
+    'aria-label',
+    'Vista del colectivo en la Avenida 9 de Julio',
+  );
+  canvas.style.cssText = 'display:block;width:100%;height:100%';
+  const ctx = canvas.getContext('2d', { alpha: false });
+  container.replaceChildren(canvas);
+  const buildings = facades.map((_, i) => paintBuilding(i));
+  const skins = new Map();
+  const cacheLivery = (key, livery) =>
+    skins.set(key, {
+      body: livery.body,
+      rear: rearLivery(livery).image,
+      sides: [sideLivery(false, livery).image, sideLivery(true, livery).image],
+    });
+  cacheLivery(race, busLivery());
+  for (const v of race.traffic) {
+    if (v.kind === 'bus') cacheLivery(v, busLivery(v.color, v.style));
+  }
+  let width, height, focal, horizon, center, eyeX, eyeS, sky, asphalt;
+
+  function resize() {
+    width = Math.max(1, container.clientWidth);
+    height = Math.max(1, container.clientHeight);
+    const scale = Math.min(window.devicePixelRatio || 1, 1.75);
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    focal = Math.min(height * 0.91, width * 1.6);
+    horizon = height * 0.44;
+    sky = ctx.createLinearGradient(0, 0, 0, horizon);
+    sky.addColorStop(0, '#a18ab2');
+    sky.addColorStop(0.46, '#dfa0a1');
+    sky.addColorStop(0.78, '#f4ada0');
+    sky.addColorStop(1, '#ffda9c');
+    asphalt = ctx.createLinearGradient(0, horizon, 0, height);
+    asphalt.addColorStop(0, '#c7948c');
+    asphalt.addColorStop(0.06, '#806979');
+    asphalt.addColorStop(0.19, '#5e5062');
+    asphalt.addColorStop(1, '#493c4c');
+  }
+  function project(x, y, s) {
+    const k = focal / Math.max(0.45, s - eyeS);
+    return [center + (x - eyeX) * k, horizon + (5.1 - y) * k];
+  }
+  function polygon(points, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(...points[0]);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(...points[i]);
+    ctx.closePath();
+    ctx.fill();
+  }
+  function face(points, color) {
+    polygon(
+      points.map((v) => project(...v)),
+      color,
+    );
+  }
+
+  // Canvas draws affine images. Use narrow screen columns for surfaces that recede.
+  function texture(image, point) {
+    const a = point(0, 0),
+      b = point(1, 0),
+      c = point(1, 1),
+      d = point(0, 1);
+    const span = b[0] - a[0];
+    if (Math.abs(span) < 0.2) return;
+    const edge0 = (-8 - a[0]) / span,
+      edge1 = (width + 8 - a[0]) / span;
+    const start = Math.max(0, Math.min(edge0, edge1));
+    const end = Math.min(1, Math.max(edge0, edge1));
+    if (end <= start) return;
+    const middle = Math.max(
+      0.0001,
+      Math.min(0.9999, (point(0.5, 0)[0] - a[0]) / span),
+    );
+    const depthRatio = middle / (1 - middle);
+    const sourceX = (t) =>
+      (image.width * t) / (depthRatio + (1 - depthRatio) * t);
+    const skew = Math.abs(c[1] - d[1] - b[1] + a[1]);
+    const count =
+      skew < 0.45 ? 1 : Math.ceil((Math.abs(span) * (end - start)) / 2.5);
+    for (let i = 0; i < count; i++) {
+      const t = start + ((end - start) * i) / count;
+      const next = start + ((end - start) * (i + 1)) / count;
+      const x = a[0] + span * t,
+        y = a[1] + (b[1] - a[1]) * t;
+      const dx = span * (next - t),
+        dy = (b[1] - a[1]) * (next - t);
+      const sx = sourceX(t);
+      ctx.save();
+      ctx.transform(
+        dx,
+        dy,
+        d[0] + (c[0] - d[0]) * t - x,
+        d[1] + (c[1] - d[1]) * t - y,
+        x,
+        y,
+      );
+      ctx.drawImage(
+        image,
+        sx,
+        0,
+        sourceX(next) - sx,
+        image.height,
+        0,
+        0,
+        1 + 0.24 / Math.abs(dx),
+        1,
+      );
+      ctx.restore();
+    }
+  }
+  function strip(x1, x2, s1, s2, color) {
+    s1 = Math.max(eyeS + 0.5, s1);
+    if (s2 > s1)
+      face(
+        [
+          [x1, 0, s1],
+          [x1, 0, s2],
+          [x2, 0, s2],
+          [x2, 0, s1],
+        ],
+        color,
+      );
+  }
+  function road() {
+    const end = eyeS + 670;
+    ctx.fillStyle = '#c2a88c';
+    ctx.fillRect(0, horizon, width, height - horizon);
+    strip(-39, -23, eyeS, end, asphalt);
+    strip(-23, -12, eyeS, end, '#8e9667');
+    strip(-12, 12, eyeS, end, asphalt);
+    for (const x of [-23.1, -12, 11.8])
+      strip(x, x + 0.18, eyeS, end, '#e7ca83');
+    for (let s = Math.floor(eyeS / 12) * 12; s < end; s += 12) {
+      for (const x of [-32, -6.3, -2.1, 2.1, 6.3])
+        strip(x, x + 0.13, s, s + 4.6, '#e7dfc9');
+    }
+    for (let s = Math.ceil((eyeS - 3) / 120) * 120; s < end; s += 120) {
+      for (let x = -11.6; x < 11.7; x += 1.15)
+        strip(x, x + 0.53, s, s + 2.7, '#dfd6bf');
+    }
+    for (const stop of STOPS) {
+      if (stop.distance < eyeS - 14 || stop.distance > end) continue;
+      const s = stop.distance;
+      strip(7.45, 11.87, s - 13, s + 13, '#80725b');
+      strip(7.45, 7.65, s - 13, s + 13, '#ffc957');
+      for (const start of [s - 13, s + 12.75])
+        strip(7.45, 11.87, start, start + 0.25, '#ffc957');
+      for (let dz = -10; dz < 12; dz += 2)
+        strip(10.9, 11.85, s + dz, s + dz + 0.35, '#e8c879');
+    }
+    if (TRACK_LENGTH > eyeS && TRACK_LENGTH < end) {
+      for (let i = 0; i < 24; i++) {
+        for (let j = 0; j < 2; j++)
+          strip(
+            i - 12,
+            i - 11,
+            TRACK_LENGTH + j,
+            TRACK_LENGTH + j + 1,
+            (i + j) % 2 ? '#eee6d1' : '#343c43',
+          );
+      }
+    }
+  }
+  function building(s, side, index) {
+    const x = side > 0 ? 18 : -42;
+    const farX = x + 10 * side;
+    const { image, height: h } = buildings[index];
+    const widthM = 19.3;
+    if (s > eyeS + 0.45) {
+      texture(image, (u, v) =>
+        project(Math.min(x, farX) + 10 * u, h * (1 - v), s),
+      );
+      face(
+        [
+          [x, 0, s],
+          [farX, 0, s],
+          [farX, h, s],
+          [x, h, s],
+        ],
+        '#6647552e',
+      );
+    }
+    texture(image, (u, v) =>
+      project(x, h * (1 - v), s + (side > 0 ? 1 - u : u) * widthM),
+    );
+  }
+  function tree(x, s, seed) {
+    const [px, py] = project(x, 0, s);
+    const k = focal / (s - eyeS);
+    if (px + k * 3 < 0 || px - k * 3 > width) return;
+    const silhouette = (pts) => pts.map(([a, b]) => [px + a * k, py - b * k]);
+    polygon(
+      silhouette([
+        [-0.26, 0],
+        [0.26, 0],
+        [0.1, 4.6],
+        [-0.12, 4.6],
+      ]),
+      '#6e6250',
+    );
+    const crown = [
+      [-2.75, 3.7],
+      [-3.1, 5.5],
+      [-1.55, 7.45],
+      [0.7, 7.85],
+      [2.7, 7],
+      [3.25, 4.7],
+      [1.5, 3.55],
+      [-0.7, 3.18],
+    ];
+    const purple = seed % 9 === 3;
+    polygon(silhouette(crown), purple ? '#78667e' : '#616c4e');
+    polygon(
+      silhouette([crown[1], crown[2], crown[3], [1.1, 5.55], [-1, 4.6]]),
+      purple ? '#ae88a4' : '#929370',
+    );
+    polygon(
+      silhouette([crown[3], crown[4], crown[5], [1.1, 5.55]]),
+      purple ? '#91758c' : '#7c815e',
+    );
+  }
+  function lamp(x, s) {
+    const dir = x < 0 ? 1 : -1;
+    const pts = [
+      [x, 0],
+      [x, 8.7],
+      [x + dir * 2.1, 9.25],
+      [x + dir * 3.3, 9.25],
+    ];
+    ctx.strokeStyle = '#56605e';
+    ctx.lineWidth = Math.max(0.6, (focal * 0.12) / (s - eyeS));
+    ctx.beginPath();
+    pts.forEach(([px, py], i) =>
+      ctx[i ? 'lineTo' : 'moveTo'](...project(px, py, s)),
+    );
+    ctx.stroke();
+    face(
+      [
+        [x + dir * 2.5, 9.28, s],
+        [x + dir * 3.7, 9.28, s],
+        [x + dir * 3.5, 9.03, s],
+        [x + dir * 2.6, 9.03, s],
+      ],
+      '#4b5452',
+    );
+  }
+  function landmark(s) {
+    const x = -17.4,
+      h = 52;
+    face(
+      [
+        [x - 3, 0, s - 3],
+        [x + 3, 0, s - 3],
+        [x + 1.49, h, s - 1.5],
+        [x - 1.49, h, s - 1.5],
+      ],
+      '#f1dfb6',
+    );
+    face(
+      [
+        [x + 3, 0, s - 3],
+        [x + 3, 0, s + 3],
+        [x + 1.49, h, s + 1.5],
+        [x + 1.49, h, s - 1.5],
+      ],
+      '#baa98d',
+    );
+    face(
+      [
+        [x - 1.49, h, s - 1.5],
+        [x + 1.49, h, s - 1.5],
+        [x, 57.3, s],
+      ],
+      '#f6e9ca',
+    );
+    face(
+      [
+        [x + 1.49, h, s - 1.5],
+        [x + 1.49, h, s + 1.5],
+        [x, 57.3, s],
+      ],
+      '#c6b699',
+    );
+    face(
+      [
+        [x - 0.25, 49, s - 1.6],
+        [x + 0.25, 49, s - 1.6],
+        [x + 0.25, 50.6, s - 1.6],
+        [x - 0.25, 50.6, s - 1.6],
+      ],
+      '#817b6e',
+    );
+  }
+  function car(vehicle) {
+    const p = (x, y, s) => project(vehicle.x + x, y, vehicle.distance + s);
+    const side = eyeX > vehicle.x ? 1 : -1;
+    const body = '#' + vehicle.color.toString(16).padStart(6, '0');
+    const plate = (pts, color) =>
+      polygon(
+        pts.map((v) => p(...v)),
+        color,
+      );
+    plate(
+      [
+        [-1.04, 0.24, -2.08],
+        [1.04, 0.24, -2.08],
+        [1.04, 0.86, -2.08],
+        [-1.04, 0.86, -2.08],
+      ],
+      body,
+    );
+    plate(
+      [
+        [side, 0.24, -2.08],
+        [side, 0.24, 2.08],
+        [side, 0.86, 2.08],
+        [side, 0.86, -2.08],
+      ],
+      body,
+    );
+    plate(
+      [
+        [side, 0.86, 1.8],
+        [side * 0.79, 1.5, 1],
+        [side * 0.79, 1.5, -1],
+        [side, 0.86, -1.65],
+      ],
+      '#668990',
+    );
+    plate(
+      [
+        [-1, 0.86, -1.65],
+        [1, 0.86, -1.65],
+        [0.79, 1.5, -1],
+        [-0.79, 1.5, -1],
+      ],
+      '#4b6871',
+    );
+    plate(
+      [
+        [-0.79, 1.5, -1],
+        [0.79, 1.5, -1],
+        [0.79, 1.5, 1],
+        [-0.79, 1.5, 1],
+      ],
+      vehicle.style === 2 ? '#efbf51' : body,
+    );
+    for (const sign of [-1, 1])
+      plate(
+        [
+          [sign * 0.96, 0.54, -2.09],
+          [sign * 0.57, 0.54, -2.09],
+          [sign * 0.57, 0.7, -2.09],
+          [sign * 0.96, 0.7, -2.09],
+        ],
+        '#ee725b',
+      );
+    plate(
+      [
+        [-0.93, 0.26, -2.09],
+        [0.93, 0.26, -2.09],
+        [0.93, 0.38, -2.09],
+        [-0.93, 0.38, -2.09],
+      ],
+      '#424a4b',
+    );
+  }
+  function bus(v) {
+    const { sides, rear, body } = skins.get(v);
+    const a = v.heading,
+      sin = Math.sin(a),
+      cos = Math.cos(a);
+    const p = (x, y, s) =>
+      project(
+        v.x + x * cos - s * sin - (v.lean || 0) * y,
+        y,
+        v.distance + s * cos + x * sin,
+      );
+    const paint = (pts, color) =>
+      polygon(
+        pts.map((v) => p(...v)),
+        color,
+      );
+    const side = eyeX > v.x ? 1 : -1;
+    paint(
+      [
+        [-1.6, 0.01, -4.2],
+        [1.8, 0.01, -4.2],
+        [2.35, 0.01, 3.65],
+        [-1.3, 0.01, 4.3],
+      ],
+      '#393d475e',
+    );
+    for (const end of [-2.04, 2.71]) {
+      const steer = end > 0 ? v.steerAngle || 0 : 0;
+      for (const [radius, color] of [
+        [0.55, '#2a3235'],
+        [0.33, '#b0b8b0'],
+        [0.18, '#626e68'],
+      ]) {
+        const points = [];
+        for (let i = 0; i < 12; i++) {
+          const angle = (i * Math.PI) / 6;
+          const travel = radius * Math.cos(angle);
+          points.push([
+            side * 1.32 - travel * Math.sin(steer),
+            0.55 + radius * Math.sin(angle),
+            end + travel * Math.cos(steer),
+          ]);
+        }
+        paint(points, color);
+      }
+    }
+    paint(
+      [
+        [side * 1.28, 0.46, -3.69],
+        [side * 1.28, 0.46, 3.69],
+        [side * 1.28, 2.84, 3.69],
+        [side * 1.28, 2.84, -3.69],
+      ],
+      body,
+    );
+    texture(sides[side === 1 ? 1 : 0], (u, v) =>
+      p(side * 1.28, 2.8 - 2.11 * v, side * (u - 0.5) * 7.38),
+    );
+    if (v.boarding && side === 1) {
+      paint(
+        [
+          [1.29, 0.48, 1.36],
+          [1.29, 0.48, 2.49],
+          [1.29, 2.63, 2.49],
+          [1.29, 2.63, 1.36],
+        ],
+        '#393739',
+      );
+      paint(
+        [
+          [1.3, 0.48, 1.36],
+          [1.3, 0.48, 2.49],
+          [1.3, 0.56, 2.49],
+          [1.3, 0.56, 1.36],
+        ],
+        '#efc681',
+      );
+    }
+    paint(
+      [
+        [-1.11, 0.42, -4.02],
+        [1.11, 0.42, -4.02],
+        [1.28, 0.55, -3.73],
+        [1.28, 2.79, -3.73],
+        [1.1, 3.07, -3.9],
+        [-1.1, 3.07, -3.9],
+        [-1.28, 2.79, -3.73],
+        [-1.28, 0.55, -3.73],
+      ],
+      body,
+    );
+    paint(
+      [
+        [-1.28, 2.8, -3.72],
+        [-1.02, 3.12, -3.78],
+        [-1.02, 3.12, 3.67],
+        [-1.28, 2.8, 3.73],
+      ],
+      '#e0ceae',
+    );
+    paint(
+      [
+        [1.28, 2.8, -3.72],
+        [1.02, 3.12, -3.78],
+        [1.02, 3.12, 3.67],
+        [1.28, 2.8, 3.73],
+      ],
+      '#e3d0aa',
+    );
+    paint(
+      [
+        [-1.02, 3.12, -3.78],
+        [1.02, 3.12, -3.78],
+        [1.02, 3.12, 3.67],
+        [-1.02, 3.12, 3.67],
+      ],
+      '#f2e3c0',
+    );
+    for (const s of [-1.8, 0.6, 2.6])
+      paint(
+        [
+          [-0.84, 3.13, s],
+          [0.84, 3.13, s],
+          [0.84, 3.13, s + 0.09],
+          [-0.84, 3.13, s + 0.09],
+        ],
+        '#c9b89b',
+      );
+    texture(rear, (u, v) => p((u - 0.5) * 2.19, 2.87 - 2.28 * v, -4.01));
+    for (const sign of [-1, 1]) {
+      for (const [y, color] of [
+        [0.78, '#a6322d'],
+        [0.99, '#f1ac55'],
+      ]) {
+        paint(
+          [
+            [sign * 1.13, y, -4.02],
+            [sign * 0.99, y, -4.02],
+            [sign * 0.99, y + 0.15, -4.02],
+            [sign * 1.13, y + 0.15, -4.02],
+          ],
+          color,
+        );
+      }
+    }
+    paint(
+      [
+        [-1.23, 0.35, -4.06],
+        [1.23, 0.35, -4.06],
+        [1.23, 0.52, -4.06],
+        [-1.23, 0.52, -4.06],
+      ],
+      '#bed0c7',
+    );
+  }
+  function person(x, s, index, stride = 0, lift = 0) {
+    const p = (offset, y) => project(x + offset, y + lift, s);
+    const torso = [
+      '#bd6855',
+      '#66848a',
+      '#c79c4f',
+      '#806b90',
+      '#548271',
+      '#a65d6d',
+    ][index % 6];
+    const feet = 0.11 + Math.sin(stride) * 0.12;
+    for (const side of [-1, 1]) {
+      polygon(
+        [
+          p(side * 0.13, 0.75),
+          p(side * 0.03, 0.75),
+          p(side * feet, 0.04),
+          p(side * (feet + 0.13), 0.04),
+        ],
+        '#464352',
+      );
+    }
+    polygon(
+      [
+        p(-0.2, 0.67),
+        p(0.2, 0.67),
+        p(0.25, 1.32),
+        p(0.13, 1.43),
+        p(-0.14, 1.43),
+        p(-0.24, 1.31),
+      ],
+      torso,
+    );
+    polygon(
+      [
+        p(-0.14, 1.43),
+        p(0.12, 1.43),
+        p(0.16, 1.65),
+        p(0.05, 1.77),
+        p(-0.14, 1.72),
+      ],
+      ['#d19a72', '#a87556', '#e9bc92'][index % 3],
+    );
+    polygon(
+      [
+        p(-0.15, 1.65),
+        p(0.14, 1.68),
+        p(0.1, 1.79),
+        p(-0.09, 1.8),
+        p(-0.16, 1.74),
+      ],
+      '#4a3937',
+    );
+  }
+  function transfer(v) {
+    const stop = STOPS[v.stopIndex];
+    if (!stop) return;
+    const phaseOut = v.dwell < 0.4;
+    const phase = phaseOut ? v.dwell / 0.4 : (v.dwell - 0.4) / 0.6;
+    const count = phaseOut ? stop.alight : stop.board;
+    const total = phase * (count + 0.8);
+    const doorX = v.x + 1.38 * Math.cos(v.heading) - 1.92 * Math.sin(v.heading);
+    const doorS =
+      v.distance + 1.92 * Math.cos(v.heading) + 1.38 * Math.sin(v.heading);
+    for (let i = 0; i < count; i++) {
+      const t = (total - i) / 1.8;
+      if (t < 0 || t > 1) continue;
+      const away = phaseOut ? t : 1 - t;
+      const walk = away * away * (3 - 2 * away);
+      person(
+        doorX + (13.4 + (i % 2) * 0.45 - doorX) * walk,
+        doorS + ((i % 3) - 1) * 1.1 * walk,
+        i + (phaseOut ? 2 : 0),
+        3 * Math.PI * t,
+        0.38 * (1 - walk),
+      );
+    }
+  }
+  function station(stop, index) {
+    const s = stop.distance;
+    face(
+      [
+        [12.9, 0, s - 4],
+        [13.02, 0, s - 4],
+        [13.02, 3.1, s - 4],
+        [12.9, 3.1, s - 4],
+      ],
+      '#484b4b',
+    );
+    face(
+      [
+        [12.8, 2.96, s - 4],
+        [15.6, 2.96, s - 4],
+        [15.6, 2.96, s + 4],
+        [12.8, 2.96, s + 4],
+      ],
+      '#ffbd51',
+    );
+    const [px, py] = project(14.1, 3.45, s - 4);
+    const k = focal / (s - 4 - eyeS);
+    if (k <= 0) return;
+    ctx.fillStyle = '#393842';
+    ctx.fillRect(px - 1.85 * k, py - 0.43 * k, 3.7 * k, 0.86 * k);
+    ctx.fillStyle = '#ffcd57';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold ' + Math.max(2, 0.38 * k) + 'px sans-serif';
+    ctx.fillText('PARADA ' + (index + 1), px, py - 0.12 * k, 3.6 * k);
+    ctx.fillStyle = '#fff0d3';
+    ctx.font = 'bold ' + Math.max(2, 0.26 * k) + 'px sans-serif';
+    ctx.fillText(stop.name.toUpperCase(), px, py + 0.23 * k, 3.6 * k);
+    if (race.stopIndex <= index) {
+      const left =
+        race.boarding && race.stopIndex === index
+          ? stop.board -
+            Math.floor(stop.board * Math.max(0, (race.dwell - 0.4) / 0.6))
+          : stop.board;
+      for (let i = 0; i < left; i++)
+        person(13.25 + (i % 2) * 0.44, s - 2 + i * 0.72, i);
+    }
+  }
+  function draw() {
+    eyeX = race.x * 0.94 + 2.05;
+    eyeS = race.distance - 13.9;
+    center =
+      width * 0.5 +
+      focal * 0.13 +
+      Math.sin(race.elapsed * 65) * race.recentHit * 3;
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, width, height);
+    const sunX = center - focal * 0.12,
+      sunY = horizon - focal * 0.092;
+    const glow = ctx.createRadialGradient(
+      sunX,
+      sunY,
+      focal * 0.028,
+      sunX,
+      sunY,
+      focal * 0.21,
+    );
+    glow.addColorStop(0, '#ffecbdbc');
+    glow.addColorStop(1, '#ffdd9c00');
+    ctx.fillStyle = glow;
+    ctx.fillRect(
+      sunX - focal * 0.21,
+      sunY - focal * 0.21,
+      focal * 0.42,
+      focal * 0.42,
+    );
+    ctx.fillStyle = '#fff1ca';
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, focal * 0.03, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 5; i++) {
+      const x = width * (i * 0.24 + 0.03) - eyeX * 1.3,
+        y = height * (0.11 + (i % 3) * 0.058);
+      polygon(
+        [
+          [x, y],
+          [x + 36, y - 4],
+          [x + 52, y - 13],
+          [x + 91, y - 13],
+          [x + 112, y - 6],
+          [x + 153, y - 4],
+          [x + 165, y],
+        ],
+        '#ffd2b4',
+      );
+    }
+    road();
+    const objects = [];
+    const add = (s, fn) => {
+      if (s > eyeS + 0.55 && s < eyeS + 490) objects.push([s, fn]);
+    };
+    const first = Math.floor(eyeS / 20) - 1;
+    for (let i = first; i < first + 25; i++) {
+      const s = i * 20;
+      for (const side of [-1, 1]) {
+        const start = s + (side > 0 ? 0 : 6);
+        add(start + 19.3, () =>
+          building(start, side, (((i * 5 + side * 2) % 6) + 6) % 6),
+        );
+        if (!(side < 0 && Math.abs(s - OBELISCO) < 15)) {
+          add(s + 9, () => tree(side > 0 ? 15.5 : -17, s + 9, i + side));
+        }
+        if (i % 2 === 0) add(start + 2, () => lamp(side * 12.5, start + 2));
+      }
+    }
+    const remaining = OBELISCO - race.distance;
+    const apparent =
+      remaining <= 150
+        ? remaining
+        : 150 + (remaining - 150) / (1 + (remaining - 150) / 110);
+    const monument = race.distance + apparent;
+    add(monument, () => landmark(monument));
+    STOPS.forEach((stop, i) => add(stop.distance - 4, () => station(stop, i)));
+    for (const v of race.traffic) {
+      if (v.kind === 'bus')
+        add(v.distance - 4.1, () => {
+          bus(v);
+          if (v.boarding) transfer(v);
+        });
+      else add(v.distance - 2.1, () => car(v));
+    }
+    add(race.distance - 4.1, () => {
+      bus(race);
+      if (race.boarding) transfer(race);
+    });
+    objects.sort((a, b) => b[0] - a[0]);
+    for (const [, render] of objects) render();
+  }
+  resize();
+  return { draw, resize };
+}
