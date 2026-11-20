@@ -1,6 +1,6 @@
 # Carrera de Bondis
 
-Manejá el colectivo de la línea 60 por la avenida 9 de Julio, desde Constitución hasta Retiro. El recorrido tiene 3 km, cuatro paradas y siete cruces con semáforo. Entre los 170 vehículos de tránsito hay ambulancias, patrulleros y autobombas. Otros cuatro colectivos también cubren las paradas.
+Manejá el colectivo de la línea 60 por la avenida 9 de Julio, desde Constitución hasta Retiro. El recorrido tiene 3 km, cuatro paradas y siete cruces con semáforo. De los 85 vehículos de tránsito, 14 circulan por calles transversales. En la avenida, los autos aparecen en grupos. Entre los vehículos hay ambulancias, patrulleros y autobombas. Otros cuatro colectivos también cubren las paradas.
 
 ## Cómo jugar
 

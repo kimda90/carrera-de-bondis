@@ -23,7 +23,7 @@ test('a guest sees the shared world and applies its own driver state to the exis
   const guest = new Race();
   const car = guest.traffic[0];
   const frame = makeFrame(host, 0);
-  assert.equal(frame.traffic.byteLength, 174 * 5 * 4);
+  assert.equal(frame.traffic.byteLength, 89 * 5 * 4);
   assert.equal(applyFrame(guest, structuredClone(frame), 'guest'), true);
   assert.equal(guest.groupElapsed, host.groupElapsed);
   assert.equal(guest.timeLeft, driver.timeLeft);

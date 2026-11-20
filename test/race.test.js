@@ -85,7 +85,7 @@ test('the keyboard driver serves all four stops in dense traffic without a penal
   const race = new Race();
   const cars = race.traffic.filter((car) => car.kind === 'car');
   const buses = race.traffic.filter((car) => car.kind === 'bus');
-  assert.equal(cars.length, 170);
+  assert.equal(cars.length, 85);
   assert.equal(buses.length, 4);
   assert.deepEqual(
     new Set(cars.map((car) => car.service).filter(Boolean)),

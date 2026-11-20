@@ -46,3 +46,21 @@ test('queued traffic waits for people to cross and proceeds on green', () => {
   }
   assert.fail('Expected a vehicle to wait at the line and then cross.');
 });
+
+test('cross traffic enters from both sides while the avenue has a red light', () => {
+  const race = new Race();
+  const cars = race.traffic.filter((car) => car.cross === 0);
+  const crossed = new Set();
+  for (let tick = 0; tick < 60 * 50; tick++) {
+    const before = cars.map((car) => car.x);
+    const signal = getSignal(CROSSINGS[0], race.elapsed);
+    race.step(1 / 60);
+    cars.forEach((car, index) => {
+      if (before[index] * car.x >= 0 || Math.abs(before[index] - car.x) > 1)
+        return;
+      assert.equal(signal.phase, 'red');
+      crossed.add(Math.sign(car.x));
+    });
+  }
+  assert.equal(crossed.size, 2);
+});

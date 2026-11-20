@@ -417,15 +417,16 @@ export class Race extends Driver {
       this.world.addBody(
         new Body({
           mass: 0,
+          collisionFilterGroup: 2,
           shape: new Box(new Vec3(0.5, 2.5, TRACK_LENGTH / 2 + 700)),
           position: new Vec3(12.8 * side, 1, -TRACK_LENGTH / 2),
         }),
       );
     }
     this.lanes = LANES.map(() => []);
-    this.traffic = Array.from({ length: 174 }, (_, id) => {
-      const isBus = id >= 170,
-        style = isBus ? id - 170 : id % 3;
+    this.traffic = Array.from({ length: 89 }, (_, id) => {
+      const isBus = id >= 85,
+        style = isBus ? id - 85 : id % 3;
       const laneIndex = (id * 3 + 3) % 5;
       const lane = isBus ? 4.65 : LANES[laneIndex];
       const service =
@@ -446,6 +447,7 @@ export class Race extends Driver {
       this.world.addBody(body);
       return {
         id,
+        cross: id >= 71 && !isBus ? (id - 71) % CROSSINGS.length : -1,
         kind: isBus ? 'bus' : 'car',
         style,
         service,
@@ -456,7 +458,11 @@ export class Race extends Driver {
         halfLength,
         start: isBus
           ? [67, 184, 308, 353][style]
-          : 16 + Math.floor(id / 5) * 21.8 + laneIndex * 2.3 + (id % 3) * 1.2,
+          : 25 +
+            Math.floor(id / 15) * 140 +
+            Math.floor((id % 15) / 5) * 11 +
+            laneIndex * 2.3 +
+            (id % 3) * 1.2,
         color: isBus
           ? BUS_COLORS[style]
           : style === 2
@@ -467,7 +473,7 @@ export class Race extends Driver {
           : [18, 14, 16, 12, 24][laneIndex] + ((id * 7) % 10) * 0.83,
       };
     });
-    this.trafficOrder = this.traffic.slice();
+    this.trafficOrder = this.traffic.filter((car) => car.cross < 0);
     this.soloDrivers = [this];
     this.drivers = new Map();
     this.reset();
@@ -493,6 +499,10 @@ export class Race extends Driver {
     this.signals = CROSSINGS.map((c) => getSignal(c, this.elapsed));
     const placed = [];
     for (const car of this.traffic) {
+      if (car.cross >= 0) {
+        this.resetCrossCar(car);
+        continue;
+      }
       this.placeVehicle(car, this.distance + car.start, placed, 1);
       placed.push(car);
     }
@@ -641,7 +651,37 @@ export class Race extends Driver {
     car.body.aabbNeedsUpdate = true;
   }
 
+  resetCrossCar(car) {
+    const direction = car.id < 78 ? 1 : -1;
+    car.x = -direction * 88;
+    car.distance = CROSSINGS[car.cross].distance + (direction > 0 ? 6 : 10);
+    car.heading = (-direction * Math.PI) / 2;
+    car.body.collisionFilterMask = 1;
+    car.body.position.set(car.x, car.halfHeight, -car.distance);
+    car.body.quaternion.setFromEuler(0, car.heading, 0);
+    car.body.velocity.setZero();
+    car.body.angularVelocity.setZero();
+    car.body.aabbNeedsUpdate = true;
+  }
+
   moveTraffic(drivers) {
+    for (const car of this.traffic) {
+      if (car.cross < 0) continue;
+      const dir = car.id < 78 ? 1 : -1;
+      const progress = car.x * dir;
+      const signal = this.signals[car.cross];
+      const go = signal.phase === 'red' && signal.secondsLeft > 6;
+      const gap = -17 - progress;
+      const speed =
+        go || gap < -0.4 ? 10 : Math.min(10, Math.max(0, gap) * 1.2);
+      const velocity = car.body.velocity;
+      velocity.x += clamp(dir * speed - velocity.x, -7 * TICK, 7 * TICK);
+      const lane = CROSSINGS[car.cross].distance + (dir > 0 ? 6 : 10);
+      velocity.z += clamp(car.distance - lane - velocity.z, -4, 4) * TICK;
+      const angle = (-dir * Math.PI) / 2 - car.heading;
+      car.body.angularVelocity.y +=
+        (Math.sin(angle) * 6 - 3 * car.body.angularVelocity.y) * TICK;
+    }
     this.trafficOrder.sort((a, b) => a.distance - b.distance);
     for (const lane of this.lanes) lane.length = 0;
     for (const car of this.trafficOrder) {
@@ -827,10 +867,14 @@ export class Race extends Driver {
         car.x = car.body.position.x;
         car.distance = -car.body.position.z;
         car.heading = headingOf(car.body);
+        if (car.cross >= 0) {
+          if (car.x * (car.id < 78 ? 1 : -1) > 90) this.resetCrossCar(car);
+          continue;
+        }
         if (car.distance < last - 68)
           this.placeVehicle(
             car,
-            first + 684 + (car.id % 37),
+            Math.ceil((first + 570) / 160) * 160 + (car.id % 3) * 11,
             this.traffic,
             1,
             active,
