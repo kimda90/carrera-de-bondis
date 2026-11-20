@@ -116,7 +116,7 @@ export function createView(container, race) {
     const rush = reducedMotion.matches
       ? 0
       : 9 * THREE.MathUtils.smoothstep(speed, 18, 125);
-    const fov = baseFov + rush + -5 * stopView;
+    const fov = baseFov + rush - 5 * stopView;
     if (Math.abs(camera.fov - fov) > 0.05) {
       camera.fov = fov;
       camera.updateProjectionMatrix();

@@ -627,8 +627,26 @@ export function createBus(color, style = -1) {
     b.block('#c52c34', side * 1.126, 1.13, 3.728, 0.11, 0.13, 0.045);
     b.block('#ffbc69', side * 1.126, 1.0, 3.728, 0.11, 0.065, 0.045);
     b.block('#d9a956', side * 0.84, 2.99, 3.651, 0.14, 0.078, 0.062);
-    b.block('#c7a665', side * 1.283, 1.64, 0.3, 0.021, 0.035, 6.29);
-    b.block(chrome, side * 1.278, 0.845, 0.32, 0.028, 0.037, 6.25);
+    const sections =
+      side < 0
+        ? [[-2.82, 3.44]]
+        : [
+            [-2.82, doorFront],
+            [doorBack, 3.44],
+          ];
+    for (const [front, back] of sections) {
+      const middle = (front + back) / 2;
+      b.block(
+        '#c7a665',
+        side * 1.283,
+        1.64,
+        middle,
+        0.021,
+        0.035,
+        back - front,
+      );
+      b.block(chrome, side * 1.278, 0.845, middle, 0.028, 0.037, back - front);
+    }
     b.block('#d9caa6', side * 0.65, 3.178, 0.28, 0.025, 0.015, 5.8);
     b.block(red, side * 0.91, 0.98, -3.54, 0.57, 0.49, 0.97);
     b.block('#fff0bc', side * 0.88, 1.24, -3.976, 0.3, 0.21, 0.12);
@@ -868,8 +886,13 @@ export function poseBus(bus, state, stop, elapsed, close = true) {
     parts.previousDistance = state.distance;
     parts.previousX = state.x;
     const spin = -(parts.travel / 0.53) % (2 * Math.PI);
-    parts.wheels.forEach((wheel, i) => {
-      wheel.rotation.y = i % 2 === 1 ? state.steerAngle || 0 : 0;
+    const steer = Math.tan(state.steerAngle || 0);
+    parts.wheels.forEach((wheel) => {
+      // The front wheel inside the turn follows a smaller circle.
+      wheel.rotation.y =
+        wheel.position.z < 0
+          ? Math.atan2(4.75 * steer, 4.75 + wheel.position.x * steer)
+          : 0;
       wheel.children[0].rotation.x = spin;
     });
     const dwell = state.dwell || 0;
