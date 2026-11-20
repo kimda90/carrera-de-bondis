@@ -1234,6 +1234,50 @@ body[data-mode='loading'] .countdown {
   font-size: 0.57rem;
   color: #dee2c6;
 }
+#condition {
+  display: block;
+  margin-top: 3px;
+  color: #f1e0c1;
+  font: 500 0.64rem var(--mono);
+}
+.signal-guide {
+  --lamp: #9ee0aa;
+  position: absolute;
+  top: 17px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 3px;
+  padding: 6px 12px;
+  border: 1px solid #c1caaa70;
+  border-bottom: 3px solid var(--lamp);
+  border-radius: 5px;
+  background: #18201bed;
+  text-align: center;
+}
+.signal-guide[data-phase='red'] {
+  --lamp: #ff927a;
+}
+.signal-guide[data-phase='yellow'] {
+  --lamp: #ffdb64;
+}
+.signal-guide small {
+  font: 500 0.65rem var(--mono);
+  text-transform: uppercase;
+}
+.signal-guide strong {
+  color: var(--lamp);
+  font: 700 1.18rem/1.05 var(--cond);
+}
+.arcade-callout {
+  white-space: pre-line;
+}
+.arcade-callout.penalty {
+  color: #ffaf80;
+  text-shadow:
+    2px 2px #3a1c16,
+    4px 4px #713a29;
+}
 .race-bottom {
   z-index: 1;
 }
@@ -1243,6 +1287,20 @@ body[data-mode='loading'] .countdown {
   }
 }
 @media (max-width: 650px) {
+  .signal-guide {
+    top: 10px;
+    left: 30%;
+    right: 24%;
+    transform: none;
+    padding: 5px 5px;
+  }
+  .signal-guide small,
+  #condition {
+    font-size: 0.57rem;
+  }
+  .signal-guide strong {
+    font-size: 1rem;
+  }
   .mission {
     font-size: 0.77rem;
     max-width: 31ch;

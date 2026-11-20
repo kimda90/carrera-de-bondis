@@ -1,5 +1,11 @@
 import { STOPS, TRACK_LENGTH } from './race.js';
-import { busLivery, rearLivery, sideLivery } from './vehicles.js';
+import { CROSSINGS, getSignal, getWalkers } from './transit.js';
+import {
+  busLivery,
+  queuePosition,
+  rearLivery,
+  sideLivery,
+} from './vehicles.js';
 
 const facades = [
   '#e0ac7e',
@@ -201,8 +207,27 @@ export function createFallbackView(container, race) {
         strip(x, x + 0.13, s, s + 4.6, '#e7dfc9');
     }
     for (let s = Math.ceil((eyeS - 3) / 120) * 120; s < end; s += 120) {
+      if (CROSSINGS.some((crossing) => crossing.distance === s - 5)) continue;
       for (let x = -11.6; x < 11.7; x += 1.15)
         strip(x, x + 0.53, s, s + 2.7, '#dfd6bf');
+    }
+    for (const crossing of CROSSINGS) {
+      if (crossing.distance < eyeS - 3 || crossing.stopLine > end) continue;
+      strip(
+        -11.8,
+        11.8,
+        crossing.stopLine - 0.35,
+        crossing.stopLine,
+        '#fff2d5',
+      );
+      for (let x = -11.6; x < 11.7; x += 1.15)
+        strip(
+          x,
+          x + 0.55,
+          crossing.distance - 1.5,
+          crossing.distance + 1.5,
+          '#faecd1',
+        );
     }
     for (const stop of STOPS) {
       if (stop.distance < eyeS - 14 || stop.distance > end) continue;
@@ -358,7 +383,14 @@ export function createFallbackView(container, race) {
     );
   }
   function car(vehicle) {
-    const p = (x, y, s) => project(vehicle.x + x, y, vehicle.distance + s);
+    const cos = Math.cos(vehicle.heading);
+    const sin = Math.sin(vehicle.heading);
+    const p = (x, y, s) =>
+      project(
+        vehicle.x + x * cos - s * sin,
+        y,
+        vehicle.distance + s * cos + x * sin,
+      );
     const side = eyeX > vehicle.x ? 1 : -1;
     const body = '#' + vehicle.color.toString(16).padStart(6, '0');
     const plate = (pts, color) =>
@@ -366,6 +398,110 @@ export function createFallbackView(container, race) {
         pts.map((v) => p(...v)),
         color,
       );
+    if (vehicle.service) {
+      const fire = vehicle.service === 'fire';
+      const police = vehicle.service === 'police';
+      const w = fire ? 1.175 : police ? 0.9 : 1.05;
+      const h = fire ? 2.68 : police ? 1.48 : 2.53;
+      const len = vehicle.halfLength;
+      const paint = fire ? '#c74232' : police ? '#315b8a' : '#e8ede2';
+      const trim = fire ? '#f6cb57' : police ? '#dbe8ea' : '#229b8d';
+      const rectangle = (x1, x2, y1, y2, z, color) =>
+        plate(
+          [
+            [x1, y1, z],
+            [x2, y1, z],
+            [x2, y2, z],
+            [x1, y2, z],
+          ],
+          color,
+        );
+      plate(
+        [
+          [w * side, 0.27, -len],
+          [w * side, 0.27, len],
+          [w * side, h - 0.2, len],
+          [w * side, h, -len],
+        ],
+        paint,
+      );
+      rectangle(-w, w, 0.25, h, -len, paint);
+      rectangle(-w, w, h * 0.39, h * 0.5, -len - 0.01, trim);
+      rectangle(
+        -w * 0.76,
+        w * 0.76,
+        h * 0.58,
+        h * 0.89,
+        -len - 0.015,
+        '#435c6b',
+      );
+      plate(
+        [
+          [-w, h, -len],
+          [-w, h - 0.2, len],
+          [w, h - 0.2, len],
+          [w, h, -len],
+        ],
+        fire ? '#aa4434' : '#deeaeb',
+      );
+      if (fire) {
+        for (const x of [-0.4, 0.4])
+          plate(
+            [
+              [x - 0.06, h + 0.06, -len + 0.3],
+              [x + 0.06, h + 0.06, -len + 0.3],
+              [x + 0.06, h + 0.06, len - 0.6],
+              [x - 0.06, h + 0.06, len - 0.6],
+            ],
+            '#e0dfcd',
+          );
+        for (let z = -len + 0.45; z < len - 0.6; z += 0.48)
+          plate(
+            [
+              [-0.4, h + 0.07, z],
+              [0.4, h + 0.07, z],
+              [0.4, h + 0.07, z + 0.08],
+              [-0.4, h + 0.07, z + 0.08],
+            ],
+            '#c1c8c5',
+          );
+      }
+      const lit = Math.floor(race.elapsed * 2 + vehicle.id) % 2 === 0;
+      const beacon = police ? '#64bcff' : fire ? '#ff604e' : '#58eac3';
+      rectangle(
+        -w * 0.72,
+        -w * 0.12,
+        h - 0.06,
+        h + 0.16,
+        0,
+        lit ? beacon : '#47515c',
+      );
+      rectangle(
+        w * 0.12,
+        w * 0.72,
+        h - 0.06,
+        h + 0.16,
+        0,
+        lit ? '#47515c' : beacon,
+      );
+      for (const x of [-w * 0.88, w * 0.88])
+        rectangle(x - 0.08, x + 0.08, 0.42, 0.64, -len - 0.02, '#ff765e');
+      const [tx, ty] = p(0, h * 0.55, -len - 0.03);
+      const scale = focal / Math.max(1, vehicle.distance - len - eyeS);
+      if (scale > 6) {
+        ctx.font = 'bold ' + Math.max(4, scale * 0.2) + 'px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = police || fire ? '#ffffff' : '#196c63';
+        ctx.fillText(
+          fire ? 'BOMBEROS' : police ? 'POLICÍA' : 'AMBULANCIA',
+          tx,
+          ty,
+          scale * w * 1.7,
+        );
+      }
+      return;
+    }
     plate(
       [
         [-1.04, 0.24, -2.08],
@@ -643,26 +779,87 @@ export function createFallbackView(container, race) {
   function transfer(v) {
     const stop = STOPS[v.stopIndex];
     if (!stop) return;
-    const phaseOut = v.dwell < 0.4;
-    const phase = phaseOut ? v.dwell / 0.4 : (v.dwell - 0.4) / 0.6;
-    const count = phaseOut ? stop.alight : stop.board;
-    const total = phase * (count + 0.8);
     const doorX = v.x + 1.38 * Math.cos(v.heading) - 1.92 * Math.sin(v.heading);
     const doorS =
       v.distance + 1.92 * Math.cos(v.heading) + 1.38 * Math.sin(v.heading);
-    for (let i = 0; i < count; i++) {
-      const t = (total - i) / 1.8;
-      if (t < 0 || t > 1) continue;
-      const away = phaseOut ? t : 1 - t;
+    function traveler(index, curbX, curbS, away) {
       const walk = away * away * (3 - 2 * away);
       person(
-        doorX + (13.4 + (i % 2) * 0.45 - doorX) * walk,
-        doorS + ((i % 3) - 1) * 1.1 * walk,
-        i + (phaseOut ? 2 : 0),
-        3 * Math.PI * t,
+        doorX + (curbX - doorX) * walk,
+        doorS + (curbS - doorS) * walk,
+        index,
+        away > 0 && away < 1 ? 3 * Math.PI * away : 0,
         0.38 * (1 - walk),
       );
     }
+    for (let i = 0; i < v.alightTarget; i++) {
+      const t =
+        i < v.alighted ? 1 : Math.min(1, (v.dwell * v.alightTarget) / 0.4 - i);
+      if (t > 0) {
+        traveler(i + 2, 13.4 + (i % 2) * 0.45, doorS + 1.3 + i * 0.65, t);
+      }
+    }
+    for (let i = v.boarded; i < stop.board; i++) {
+      const place = queuePosition(stop, i);
+      const t = Math.min(
+        1,
+        Math.max(0, ((v.dwell - 0.4) * stop.board) / 0.6 - i),
+      );
+      // Each line has its own queue on the sidewalk.
+      const curbX = place.x + (v === race ? 0 : 1.1);
+      traveler(i, curbX, -place.z, 1 - t);
+    }
+  }
+  function trafficLight(x, crossing, signal) {
+    const distance = crossing.distance + 2.3;
+    const [px, py] = project(x, 0, distance);
+    const scale = focal / (distance - eyeS);
+    ctx.fillStyle = '#47524f';
+    ctx.fillRect(
+      px - 0.09 * scale,
+      py - 4.8 * scale,
+      0.18 * scale,
+      4.8 * scale,
+    );
+    ctx.fillStyle = '#242a2a';
+    ctx.fillRect(
+      px - 0.38 * scale,
+      py - 5.33 * scale,
+      0.76 * scale,
+      1.92 * scale,
+    );
+    ['red', 'yellow', 'green'].forEach((name, i) => {
+      ctx.fillStyle =
+        name === signal.phase
+          ? ['#ff553c', '#ffd04a', '#67f78d'][i]
+          : '#434644';
+      ctx.beginPath();
+      ctx.arc(
+        px,
+        py - (4.98 - i * 0.56) * scale,
+        0.225 * scale,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    });
+    ctx.fillStyle = '#28312e';
+    ctx.fillRect(
+      px - 0.29 * scale,
+      py - 2.95 * scale,
+      0.58 * scale,
+      0.64 * scale,
+    );
+    ctx.fillStyle = signal.pedestrians ? '#79f3a4' : '#ff7359';
+    ctx.font = 'bold ' + Math.max(2, 0.49 * scale) + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      signal.pedestrians ? '↔' : '×',
+      px,
+      py - 2.62 * scale,
+      0.53 * scale,
+    );
   }
   function station(stop, index) {
     const s = stop.distance;
@@ -697,14 +894,11 @@ export function createFallbackView(container, race) {
     ctx.fillStyle = '#fff0d3';
     ctx.font = 'bold ' + Math.max(2, 0.26 * k) + 'px sans-serif';
     ctx.fillText(stop.name.toUpperCase(), px, py + 0.23 * k, 3.6 * k);
-    if (race.stopIndex <= index) {
-      const left =
-        race.boarding && race.stopIndex === index
-          ? stop.board -
-            Math.floor(stop.board * Math.max(0, (race.dwell - 0.4) / 0.6))
-          : stop.board;
-      for (let i = 0; i < left; i++)
-        person(13.25 + (i % 2) * 0.44, s - 2 + i * 0.72, i);
+    if (race.stopIndex === index && race.boarding) return;
+    const boarded = race.serviceHistory[index]?.boarded ?? 0;
+    for (let i = boarded; i < stop.board; i++) {
+      const place = queuePosition(stop, i);
+      person(place.x, -place.z, i);
     }
   }
   function draw() {
@@ -782,13 +976,24 @@ export function createFallbackView(container, race) {
     const monument = race.distance + apparent;
     add(monument, () => landmark(monument));
     STOPS.forEach((stop, i) => add(stop.distance - 4, () => station(stop, i)));
+    for (const crossing of CROSSINGS) {
+      if (crossing.distance < eyeS - 3 || crossing.distance > eyeS + 490)
+        continue;
+      const signal = getSignal(crossing, race.elapsed);
+      for (const x of [-12.35, 12.35])
+        add(crossing.distance + 2.3, () => trafficLight(x, crossing, signal));
+      for (const walker of getWalkers(crossing, race.elapsed))
+        add(walker.distance, () =>
+          person(walker.x, walker.distance, walker.style, walker.walk),
+        );
+    }
     for (const v of race.traffic) {
       if (v.kind === 'bus')
         add(v.distance - 4.1, () => {
           bus(v);
           if (v.boarding) transfer(v);
         });
-      else add(v.distance - 2.1, () => car(v));
+      else add(v.distance - v.halfLength, () => car(v));
     }
     add(race.distance - 4.1, () => {
       bus(race);

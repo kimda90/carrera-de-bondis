@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { STOPS, TRACK_LENGTH } from './race.js';
+import { CROSSINGS, getSignal, getWalkers } from './transit.js';
+import { createTraveler, queuePosition } from './vehicles.js';
 
 const BLOCK = 120;
 const OBELISCO_DISTANCE = 1780;
@@ -347,6 +349,187 @@ function createObelisco() {
   return landmark;
 }
 
+function pedestrianLens(walking) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 80;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#202424';
+  ctx.fillRect(0, 0, 80, 96);
+  const ink = walking ? '#c2ffbf' : '#ff6a50';
+  ctx.fillStyle = ctx.strokeStyle = ink;
+  ctx.shadowColor = ink;
+  ctx.shadowBlur = 4;
+  ctx.lineWidth = 7;
+  ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(walking ? 43 : 40, 17, 7, 0, Math.PI * 2);
+  ctx.fill();
+  function stroke(points) {
+    ctx.beginPath();
+    ctx.moveTo(...points[0]);
+    for (const point of points.slice(1)) ctx.lineTo(...point);
+    ctx.stroke();
+  }
+  if (walking) {
+    stroke([
+      [42, 30],
+      [34, 55],
+      [23, 79],
+    ]);
+    stroke([
+      [34, 55],
+      [46, 64],
+      [56, 79],
+    ]);
+    stroke([
+      [41, 32],
+      [28, 38],
+      [21, 50],
+    ]);
+    stroke([
+      [41, 32],
+      [48, 44],
+      [60, 47],
+    ]);
+  } else {
+    stroke([
+      [40, 30],
+      [40, 57],
+    ]);
+    stroke([
+      [28, 51],
+      [30, 32],
+      [50, 32],
+      [52, 51],
+    ]);
+    stroke([
+      [36, 55],
+      [35, 81],
+    ]);
+    stroke([
+      [44, 55],
+      [45, 81],
+    ]);
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshBasicMaterial({ map });
+}
+
+function signalHalo() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const ring = ctx.createRadialGradient(32, 32, 3, 32, 32, 32);
+  ring.addColorStop(0, '#fff');
+  ring.addColorStop(0.38, 'rgba(255,255,255,.55)');
+  ring.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = ring;
+  ctx.fillRect(0, 0, 64, 64);
+  return new THREE.MeshBasicMaterial({
+    map: new THREE.CanvasTexture(canvas),
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+}
+
+function crossingCrowd(crossing) {
+  const clothes = [
+    ['#f3b755', '#485666', '#ba8667'],
+    ['#49abac', '#55465a', '#e1af89'],
+    ['#c36a5e', '#384a61', '#986b56'],
+    ['#a98bc4', '#4c4b58', '#c49372'],
+    ['#76a568', '#514a54', '#855e4e'],
+    ['#6293b3', '#6a5647', '#d7a785'],
+  ];
+  const crowd = new THREE.InstancedMesh(shapes.box, surface, 4 * 11);
+  crowd.name = 'Peatones · ' + crossing.distance;
+  crowd.position.z = -crossing.distance;
+  crowd.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  crowd.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 17);
+  let painted = false;
+  function draw(elapsed) {
+    let index = 0;
+    for (const walker of getWalkers(crossing, elapsed)) {
+      const [shirt, pants, skin] = clothes[walker.style];
+      const curb =
+        THREE.MathUtils.clamp((Math.abs(walker.x) - 11.45) * 2, 0, 1) * 0.25;
+      const stride = Math.sin(walker.walk);
+      const lift = walker.moving ? Math.abs(stride) * 0.035 : 0;
+      const facing = walker.direction;
+      const height = 0.94 + (walker.style % 3) * 0.052;
+      function part(dx, y, dz, w, h, d, tint, angle = 0) {
+        transform.position.set(
+          walker.x + dx,
+          curb + (y + lift) * height,
+          crossing.distance - walker.distance + dz,
+        );
+        transform.rotation.set(0, 0, angle);
+        transform.scale.set(w, h * height, d);
+        transform.updateMatrix();
+        crowd.setMatrixAt(index, transform.matrix);
+        if (!painted) crowd.setColorAt(index, color.set(tint));
+        index++;
+      }
+      part(0, 1.1, 0, 0.35, 0.6, 0.48, shirt);
+      part(0, 1.55, 0, 0.3, 0.32, 0.31, skin);
+      part(-facing * 0.025, 1.71, 0, 0.33, 0.12, 0.32, '#51463f');
+      for (const side of [-1, 1]) {
+        const swing = facing * side * stride * 0.58;
+        const dx = Math.sin(swing);
+        const down = Math.cos(swing);
+        part(
+          dx * 0.37,
+          0.83 - down * 0.37,
+          side * 0.105,
+          0.19,
+          0.75,
+          0.18,
+          pants,
+          swing,
+        );
+        part(
+          dx * 0.71 + facing * 0.055,
+          0.84 - down * 0.72,
+          side * 0.105,
+          0.29,
+          0.16,
+          0.19,
+          '#39363a',
+          swing,
+        );
+        part(
+          -dx * 0.24,
+          1.35 - down * 0.24,
+          side * 0.278,
+          0.15,
+          0.47,
+          0.15,
+          shirt,
+          -swing,
+        );
+        part(
+          -dx * 0.48,
+          1.35 - down * 0.48,
+          side * 0.278,
+          0.14,
+          0.16,
+          0.14,
+          skin,
+          -swing,
+        );
+      }
+    }
+    crowd.instanceMatrix.needsUpdate = true;
+    if (!painted) crowd.instanceColor.needsUpdate = true;
+    painted = true;
+  }
+  return { crowd, draw };
+}
+
 export function createWorld(scene) {
   const clouds = sky(scene);
   const obelisco = createObelisco();
@@ -372,6 +555,12 @@ export function createWorld(scene) {
   const chevSign = racingSign(false);
   const finishSign = racingSign(true);
   const chunks = [];
+  const intersections = [];
+  const stationQueues = [];
+  const pedestrianLenses = [pedestrianLens(false), pedestrianLens(true)];
+  const vehicleLens = new THREE.CircleGeometry(0.25, 16);
+  const lensMaterial = new THREE.MeshBasicMaterial();
+  const haloMaterial = signalHalo();
 
   for (let block = -1; block <= TRACK_LENGTH / BLOCK + 1; block++) {
     const root = new THREE.Group();
@@ -379,6 +568,9 @@ export function createWorld(scene) {
     const rand = randomSource((block + 3) * 3217);
     const pick = (items) => items[Math.floor(rand() * items.length)];
     const near = 4 - block * BLOCK;
+    const crossing = CROSSINGS.find(
+      (item) => item.distance === block * BLOCK - 5,
+    );
     scene.add(root);
     chunks.push({ root, near });
 
@@ -399,6 +591,7 @@ export function createWorld(scene) {
       mesh.scale.set(w, h, 1);
       mesh.rotation.y = angle;
       root.add(mesh);
+      return mesh;
     }
 
     function tree(x, z, scale, palette) {
@@ -469,26 +662,10 @@ export function createWorld(scene) {
       box(x - side * 2.65, 9.62, z, 0.95, 0.18, 0.48, '#545a56');
       box(x - side * 2.65, 9.51, z, 0.8, 0.06, 0.4, '#ffecc6');
     }
-    function signal(x, z) {
+    function streetSign(x, z) {
       const metal = '#4e5655';
       const side = Math.sign(x);
-      shape('round', x, 3.55, z, 0.18, 7.1, 0.18, metal);
-      box(x - side * 2.55, 7.02, z, 5.18, 0.19, 0.17, metal);
-      box(x - side * 4.65, 6.39, z, 0.69, 1.67, 0.43, '#edaa3a');
-      box(x - side * 4.65, 6.39, z + 0.24, 0.52, 1.49, 0.09, '#393b38');
-      for (let i = 0; i < 3; i++) {
-        const tint = ['#76483e', '#997644', '#91d388'][i];
-        shape(
-          'foliage',
-          x - side * 4.65,
-          6.84 - i * 0.45,
-          z + 0.32,
-          0.31,
-          0.31,
-          0.12,
-          tint,
-        );
-      }
+      shape('round', x, 2.8, z, 0.16, 5.55, 0.16, metal);
       sign(
         crossStreets[block] ?? avenueSign,
         x - side * 2.1,
@@ -497,6 +674,116 @@ export function createWorld(scene) {
         4.25,
         0.78,
       );
+    }
+    function signals() {
+      const z = -crossing.distance;
+      const headsZ = z - 12.7;
+      const stops = [-12.72, 11.94];
+      const heads = [-6.62, 5.84];
+      const lampY = [6.78, 6.16, 5.54];
+      const lit = ['#ff4033', '#ffd43a', '#54ff95'];
+      const dim = ['#582e32', '#51472b', '#274737'];
+      const lenses = new THREE.InstancedMesh(vehicleLens, lensMaterial, 6);
+      const glow = new THREE.InstancedMesh(signGeo, haloMaterial, 2);
+      const pedestrianSigns = [];
+      lenses.name = 'Semáforo · ' + crossing.distance;
+      glow.frustumCulled = false;
+      root.add(lenses, glow);
+      for (let column = 0; column < 2; column++) {
+        const x = stops[column];
+        const headX = heads[column];
+        shape('round', x, 3.67, headsZ, 0.22, 7.34, 0.22, '#546262');
+        box(
+          (x + headX) / 2,
+          7.34,
+          headsZ,
+          Math.abs(x - headX) + 0.16,
+          0.19,
+          0.21,
+          '#546262',
+        );
+        box(headX, 6.2, headsZ, 0.93, 2.22, 0.48, '#e9ad3e');
+        box(headX, 6.2, headsZ + 0.25, 0.78, 2.04, 0.11, '#282c2c');
+        for (let i = 0; i < lampY.length; i++) {
+          box(
+            headX,
+            lampY[i] + 0.285,
+            headsZ + 0.34,
+            0.66,
+            0.07,
+            0.25,
+            '#3e4241',
+          );
+          transform.position.set(headX, lampY[i], headsZ + 0.327);
+          transform.rotation.set(0, 0, 0);
+          transform.scale.set(1, 1, 1);
+          transform.updateMatrix();
+          lenses.setMatrixAt(column * 3 + i, transform.matrix);
+        }
+        const angle = -Math.sign(x) * 0.7;
+        shape('round', x, 1.83, z - 1.8, 0.15, 3.67, 0.15, '#576461');
+        box(x, 3.25, z - 1.8, 0.83, 1.04, 0.25, '#454a42', angle);
+        pedestrianSigns.push(
+          sign(
+            pedestrianLenses[0],
+            x + 0.14 * Math.sin(angle),
+            3.25,
+            z - 1.8 + 0.14 * Math.cos(angle),
+            0.7,
+            0.88,
+            angle,
+          ),
+        );
+        box(
+          column ? 15 : -17.35,
+          0.11,
+          z + 1.3,
+          column ? 7.2 : 9.7,
+          0.29,
+          6.3,
+          '#d9c6aa',
+        );
+        box(column ? 11.76 : -12.71, 0.265, z, 0.57, 0.025, 2.85, '#e9ba5a');
+      }
+      box(-0.3, 0.018, -crossing.stopLine, 22.8, 0.018, 0.52, '#f5ead6');
+      const { crowd, draw } = crossingCrowd(crossing);
+      root.add(crowd);
+      let lastPhase;
+      let lastWalk;
+      intersections.push((distance, elapsed) => {
+        if (!root.visible) return;
+        const { phase, pedestrians } = getSignal(crossing, elapsed);
+        if (phase !== lastPhase) {
+          const active = ['red', 'yellow', 'green'].indexOf(phase);
+          for (let column = 0; column < 2; column++) {
+            for (let i = 0; i < lampY.length; i++) {
+              lenses.setColorAt(
+                column * 3 + i,
+                color.set(i === active ? lit[i] : dim[i]),
+              );
+            }
+            transform.position.set(heads[column], lampY[active], headsZ + 0.35);
+            transform.rotation.set(0, 0, 0);
+            transform.scale.set(1.05, 1.05, 1);
+            transform.updateMatrix();
+            glow.setMatrixAt(column, transform.matrix);
+            glow.setColorAt(column, color.set(lit[active]));
+          }
+          lenses.instanceColor.needsUpdate = true;
+          glow.instanceColor.needsUpdate =
+            glow.instanceMatrix.needsUpdate = true;
+          lastPhase = phase;
+        }
+        if (pedestrians !== lastWalk) {
+          pedestrianSigns.forEach((mesh) => {
+            mesh.material = pedestrianLenses[Number(pedestrians)];
+          });
+          lastWalk = pedestrians;
+        }
+        const ahead = crossing.distance - distance;
+        crowd.visible = ahead > -30 && ahead < 210;
+        if (crowd.visible) draw(elapsed);
+      });
     }
     function flag(x, z) {
       shape('round', x, 5.6, z, 0.1, 11.2, 0.1, '#afb0a1');
@@ -667,7 +954,7 @@ export function createWorld(scene) {
       }
     }
 
-    function shelter(stop) {
+    function shelter(stop, index) {
       const z = -stop.distance;
       const yellow = '#f6b734';
       const steel = '#353f43';
@@ -706,11 +993,20 @@ export function createWorld(scene) {
       );
       box(12.88, 3.22, z, 0.14, 0.48, 8.94, steel);
       sign(nameplate, 12.8, 3.22, z, 8.85, 0.49, -Math.PI / 2);
-      box(13.38, 2.43, z + 8.1, 0.22, 4.52, 0.22, steel);
-      box(13.38, 5.19, z + 8.1, 3.32, 2.49, 0.19, steel);
-      sign(stopPaint(false, stop.name), 13.38, 5.19, z + 8.21, 3.29, 2.46);
-      pedestrian(14.65, z - 4.92);
-      pedestrian(14.96, z - 5.91);
+      box(16.25, 2.43, z + 8.1, 0.22, 4.52, 0.22, steel);
+      box(16.25, 5.19, z + 8.1, 3.32, 2.49, 0.19, steel);
+      sign(stopPaint(false, stop.name), 16.25, 5.19, z + 8.21, 3.29, 2.46);
+      const queue = new THREE.Group();
+      queue.name = 'Fila · ' + stop.name;
+      for (let n = 0; n < stop.board; n++) {
+        const person = createTraveler(n);
+        const place = queuePosition(stop, n);
+        person.position.set(place.x, 0.26, place.z);
+        person.rotation.y = Math.PI / 2;
+        queue.add(person);
+      }
+      root.add(queue);
+      stationQueues.push({ queue, stop, index });
     }
     function raceBoards(z) {
       for (const side of [-1, 1]) {
@@ -786,7 +1082,10 @@ export function createWorld(scene) {
         x === 10.87 ? '#e6dfcb' : '#e6b459',
       );
     }
-    for (const cross of [near - 12.1, near + 0.85]) {
+    for (const cross of [
+      near - 12.1,
+      crossing ? -crossing.distance : near + 0.85,
+    ]) {
       for (let x = -37.2; x < 11.2; x += 1.12) {
         if (x > -23 && x < -12) continue;
         box(x, 0.008, cross, 0.54, 0.012, 2.8, '#e6ddc6');
@@ -815,11 +1114,12 @@ export function createWorld(scene) {
       light(-13.4, z, -1);
       if (clearOfStops(z - 7)) light(12.3, z - 7, 1);
     }
-    signal(clearOfStops(near - 13.6) ? 11.84 : -12.75, near - 13.6);
+    streetSign(clearOfStops(near - 13.6) ? 11.84 : -12.75, near - 13.6);
+    if (crossing) signals();
     if (block % 3 === 0) flag(-14.45, near - 20.7);
-    for (const stop of STOPS) {
+    for (const [index, stop] of STOPS.entries()) {
       if (-stop.distance <= near && -stop.distance > near - BLOCK)
-        shelter(stop);
+        shelter(stop, index);
     }
     if (block >= 0 && (block % 4 === 0 || nearPlaza)) raceBoards(near - 49);
     if (DISTRICTS.has(block)) {
@@ -920,7 +1220,7 @@ export function createWorld(scene) {
       root.add(mesh);
     }
   }
-  function update(distance) {
+  function update(distance, elapsed = 0, race) {
     clouds.position.z = -distance;
     // Compress distant views so the landmark remains visible above the avenue.
     const remaining = OBELISCO_DISTANCE - distance;
@@ -931,6 +1231,21 @@ export function createWorld(scene) {
     for (const { root, near } of chunks) {
       const ahead = -near - distance;
       root.visible = ahead < 600 && ahead > -BLOCK - 75;
+    }
+    for (const updateCrossing of intersections)
+      updateCrossing(distance, elapsed);
+    for (const { queue, stop, index } of stationQueues) {
+      const ahead = stop.distance - distance;
+      // The vehicle draws this same queue while its doors are open.
+      const active = race?.stopIndex === index;
+      queue.visible = ahead > -35 && ahead < 160 && !(active && race.boarding);
+      if (queue.visible) {
+        const boarded =
+          race?.serviceHistory?.[index]?.boarded ?? (active ? race.boarded : 0);
+        queue.children.forEach((person, n) => {
+          person.visible = n >= boarded;
+        });
+      }
     }
   }
   update(0);

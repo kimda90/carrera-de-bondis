@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createBus, createCar, poseBus } from './vehicles.js';
+import { createBus, createCarFleet, poseBus } from './vehicles.js';
 import { STOPS } from './race.js';
 import { createWorld } from './world.js';
 
@@ -22,12 +22,17 @@ export function createView(container, race) {
   const bus = createBus();
   bus.rotation.order = 'YXZ';
   scene.add(bus);
-  const vehicles = race.traffic.map(({ kind, color, style }) => {
-    const vehicle =
-      kind === 'bus' ? createBus(color, style) : createCar(color, style);
-    scene.add(vehicle);
-    return vehicle;
-  });
+  const updateCars = createCarFleet(
+    scene,
+    race.traffic.filter((vehicle) => vehicle.kind === 'car'),
+  );
+  const buses = race.traffic
+    .filter((vehicle) => vehicle.kind === 'bus')
+    .map((state) => {
+      const model = createBus(state.color, state.style);
+      scene.add(model);
+      return { state, model };
+    });
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let followX = race.x;
   let followHeading = race.heading;
@@ -57,26 +62,24 @@ export function createView(container, race) {
   function draw(dt = 0) {
     const { distance, x, heading, speed, elapsed } = race;
     const stop = STOPS[race.stopIndex];
-    world.update(distance);
+    world.update(distance, elapsed, race);
     bus.position.set(x, 0, -distance);
     bus.rotation.y = heading;
     poseBus(bus, race, stop, elapsed);
-    race.traffic.forEach((state, i) => {
-      const model = vehicles[i];
+    buses.forEach(({ state, model }) => {
       const gap = state.distance - distance;
       model.visible = gap > -15 && gap < 350;
       if (model.visible) {
         model.position.set(state.x, 0, -state.distance);
         model.rotation.y = state.heading;
       }
-      if (state.kind === 'bus')
-        poseBus(
-          model,
-          state,
-          STOPS[state.stopIndex],
-          elapsed,
-          gap > -20 && gap < 105,
-        );
+      poseBus(
+        model,
+        state,
+        STOPS[state.stopIndex],
+        elapsed,
+        gap > -20 && gap < 105,
+      );
     });
 
     const snap = dt <= 0 || distance < lastDistance - 5;
@@ -100,27 +103,27 @@ export function createView(container, race) {
       stop && Math.abs(distance - stop.distance) < 21 && x > 7 && speed < 20;
     const focus = race.boarding ? 1 : nearStop ? 0.28 * (1 - speed / 20) : 0;
     stopView = lerp(stopView, focus, snap ? 1 : 1 - Math.exp(-dt * 4));
-    // Stay below the shelter roof and point at the front entrance during the exchange.
-    const portrait = camera.aspect < 0.9;
+    // Keep the road ahead in view while passengers use the right entrance.
+    const stopShoulder = Math.min(12.1, followX + 4.05);
     camera.position.set(
-      lerp(chaseX, Math.min(15.6, x + 7.2), stopView),
-      lerp(4.95, 2.5, stopView),
-      -distance +
-        lerp(trailingDistance * Math.cos(yaw), portrait ? 10.5 : 9.8, stopView),
+      lerp(chaseX, stopShoulder, stopView),
+      4.95 - stopView * 0.32,
+      -distance + trailingDistance * Math.cos(yaw),
     );
     camera.lookAt(
-      lerp(chaseLookX, x + 1.55, stopView),
-      lerp(1.2, 1.35, stopView),
-      -distance + lerp(-14 * Math.cos(yaw), -1.25, stopView),
+      chaseLookX + stopView * 0.7,
+      1.2,
+      -distance - 14 * Math.cos(yaw),
     );
     const rush = reducedMotion.matches
       ? 0
       : 9 * THREE.MathUtils.smoothstep(speed, 18, 125);
-    const fov = baseFov + rush - 5 * stopView;
+    const fov = baseFov + rush;
     if (Math.abs(camera.fov - fov) > 0.05) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
+    updateCars(distance, elapsed, camera);
     renderer.render(scene, camera);
     lastDistance = distance;
   }

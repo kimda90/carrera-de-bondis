@@ -1,16 +1,21 @@
 # Carrera de Bondis
 
-Manejá el colectivo de la línea 60 por la avenida 9 de Julio, desde Constitución hasta Retiro. Tenés cuatro paradas obligatorias en un recorrido de 3 km inspirado en Buenos Aires. Los edificios y las distancias entre esquinas están adaptados al juego.
+Manejá el colectivo de la línea 60 por la avenida 9 de Julio, desde Constitución hasta Retiro. El recorrido tiene 3 km, cuatro paradas y siete cruces con semáforo. Entre los 170 vehículos de tránsito hay ambulancias, patrulleros y autobombas. Otros cuatro colectivos también cubren las paradas.
 
 ## Cómo jugar
 
 1. Elegí **Empezar carrera** o presioná **Enter**.
 2. Acelerá con **W** y doblá con **A** y **D**. Un toque corto sirve para corregir el rumbo.
-3. Antes de cada parada, acercate al cordón derecho. Frená con **S** dentro de la zona amarilla.
-4. Esperá a que los pasajeros bajen y suban. Cada parada completa te da más tiempo.
-5. Después de la cuarta parada, seguí hasta la llegada en Retiro.
+3. Frená antes de la línea blanca si el semáforo está en rojo. Cedé el paso a los peatones y esperá el verde.
+4. En cada parada, frená con **S** dentro de la zona amarilla, junto al cordón derecho. Los pasajeros bajan y suben de a uno.
+5. Acelerá cuando quieras salir. Si quedan personas por subir o bajar, perdés dos segundos por cada una. Completá el servicio para sumar tiempo.
+6. Anticipá la frenada cuando lleves más pasajeros. Cada persona a bordo suma 75 kg y aumenta la distancia que necesita el colectivo para detenerse.
 
 También podés manejar con las flechas. Tocá bocina con **H** y pausá la carrera con **Esc**. En el celular podés usar los controles de la pantalla. El juego guarda tu mejor marca en el navegador.
+
+Todos los vehículos pueden chocar entre sí. A igual velocidad, una autobomba empuja más que un auto. Los pasajeros también cambian el peso de los otros colectivos.
+
+Los choques descuentan tiempo según la intensidad del impacto. Cruzar en rojo o sin respetar la prioridad peatonal cuesta cuatro segundos. Si completás una parada después de un tramo sin choques ni infracciones, ganás cuatro segundos adicionales. La marca final suma las penalizaciones al tiempo de recorrido y descuenta los bonos por buen manejo.
 
 ## Cómo jugar en tu computadora
 

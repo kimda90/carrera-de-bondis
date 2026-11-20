@@ -434,6 +434,7 @@ function decal(group, map, w, h, x, y, z, rotation, start = 0, end = 1) {
   group.add(plane);
 }
 
+const shadowPlane = new THREE.PlaneGeometry(1, 1);
 let shade;
 function contactShadow(group, width, length) {
   shade ??= new THREE.MeshBasicMaterial({
@@ -451,7 +452,8 @@ function contactShadow(group, width, length) {
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
   });
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(width, length), shade);
+  const shadow = new THREE.Mesh(shadowPlane, shade);
+  shadow.scale.set(width, length, 1);
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.017;
   group.add(shadow);
@@ -674,8 +676,8 @@ export function createBus(color, style = -1) {
 
 const carTemplates = new Map();
 
-export function createCar(color = '#317b85', style = 0) {
-  const key = color + '/' + style;
+export function createCar(color = '#317b85', style = 0, distant = false) {
+  const key = color + '/' + style + '/' + distant;
   if (carTemplates.has(key)) return carTemplates.get(key).clone();
   const car = new THREE.Group();
   car.name = style === 2 ? 'Taxi de Buenos Aires' : 'Auto particular';
@@ -700,8 +702,12 @@ export function createCar(color = '#317b85', style = 0) {
     b.block('#c14239', s * 0.64, 0.72, back - 0.003, 0.36, 0.18, 0.045);
     b.block('#d59e56', s * 0.78, 0.73, back - 0.004, 0.065, 0.135, 0.048);
     for (const z of [-1.29, back - 0.73]) {
-      b.wheelDisk(rubber, s * 0.828, 0.335, z, 0.335, 0.19);
-      b.wheelDisk('#9baba7', s * 0.93, 0.335, z, 0.173, 0.025);
+      if (distant) {
+        b.block(rubber, s * 0.828, 0.33, z, 0.19, 0.53, 0.58);
+      } else {
+        b.wheelDisk(rubber, s * 0.828, 0.335, z, 0.335, 0.19);
+        b.wheelDisk('#9baba7', s * 0.93, 0.335, z, 0.173, 0.025);
+      }
     }
   }
   b.block('#5b6768', 0, 0.44, back, 0.99, 0.075, 0.069);
@@ -711,6 +717,360 @@ export function createCar(color = '#317b85', style = 0) {
   contactShadow(car, 2.87, 5.8);
   carTemplates.set(key, car);
   return car.clone();
+}
+
+const emergency = {
+  police: {
+    label: 'POLICÍA',
+    stripe: '#2272a1',
+    ink: '#163d67',
+    body: '#eff3e9',
+    halfLength: 2.2,
+    halfWidth: 0.9,
+    lightY: 1.65,
+    lightZ: 0,
+    lamps: [0x3b9bff, 0x75caff],
+  },
+  ambulance: {
+    label: 'AMBULANCIA',
+    stripe: '#138d82',
+    ink: '#155c6a',
+    body: '#f4f3df',
+    halfLength: 2.75,
+    halfWidth: 1.05,
+    lightY: 2.66,
+    lightZ: -0.8,
+    lamps: [0x6cbcff, 0x407dff],
+  },
+  fire: {
+    label: 'BOMBEROS',
+    stripe: '#f2bf50',
+    ink: '#fff0cb',
+    body: '#b33e32',
+    halfLength: 3.35,
+    halfWidth: 1.175,
+    lightY: 2.45,
+    lightZ: -2.5,
+    lamps: [0xff5340, 0xffb348],
+  },
+};
+
+function serviceVehicle(kind) {
+  const spec = emergency[kind];
+  const van = kind === 'ambulance';
+  const police = kind === 'police';
+  const w = spec.halfWidth,
+    z = spec.halfLength;
+  const model = police ? createCar('#21476b', 0) : new THREE.Group();
+  const b = bodyBuilder();
+  if (!police) {
+    const r = van ? 0.4 : 0.48;
+    for (const side of [-1, 1]) {
+      for (const axle of [-z * 0.64, z * 0.62]) {
+        b.wheelDisk(rubber, side * (w - 0.09), r, axle, r, 0.24);
+        b.wheelDisk(chrome, side * (w + 0.04), r, axle, r * 0.56, 0.035);
+      }
+    }
+    shell(b, [
+      [0.5, w - 0.1, -z + 0.08, z - 0.09, 0.17],
+      [0.7, w, -z, z, 0.14, spec.body],
+      [1.14, w, -z, z, 0.14, spec.body],
+    ]);
+    const cabBack = van ? -0.96 : -1.22;
+    shell(b, [
+      [1.13, w - 0.015, -z + 0.08, cabBack, 0.12],
+      [1.38, w - 0.025, -z + 0.15, cabBack, 0.11, spec.body],
+      [2.15, w - 0.11, -z + 0.43, cabBack - 0.03, 0.13, '#4c7282'],
+      [2.26, w - 0.13, -z + 0.47, cabBack - 0.04, 0.12, spec.body],
+    ]);
+    const top = van ? 2.55 : 2.37;
+    shell(b, [
+      [1.13, w, cabBack, z, 0.08],
+      [top - 0.095, w, cabBack, z, 0.08, spec.body],
+      [top, w - 0.07, cabBack + 0.06, z - 0.06, 0.085, spec.body],
+    ]);
+    for (const side of [-1, 1]) {
+      b.block(
+        spec.stripe,
+        side * (w + 0.004),
+        1.15,
+        0.1,
+        0.021,
+        0.16,
+        2 * z - 0.38,
+      );
+      b.block('#fff2b6', side * w * 0.73, 0.96, -z, 0.32, 0.18, 0.06);
+      b.block('#f27756', side * w * 0.84, 0.94, z, 0.18, 0.24, 0.055);
+      if (van) {
+        b.block(
+          '#617e83',
+          side * w * 0.455,
+          2.13,
+          z + 0.012,
+          w * 0.68,
+          0.43,
+          0.038,
+        );
+      } else {
+        for (let bay = 0; bay < 3; bay++) {
+          const center = -0.54 + bay * 1.29;
+          b.block(
+            '#a5b2ad',
+            side * (w + 0.008),
+            1.62,
+            center,
+            0.032,
+            0.7,
+            1.15,
+          );
+          for (let row = 0; row < 4; row++)
+            b.block(
+              '#718180',
+              side * (w + 0.028),
+              1.35 + 0.15 * row,
+              center,
+              0.012,
+              0.02,
+              1.11,
+            );
+        }
+      }
+    }
+    if (van) {
+      b.block('#728983', 0, 1.72, z + 0.023, 0.03, 1.64, 0.04);
+      b.block('#f6c957', 0, 1.11, z + 0.019, w * 1.72, 0.17, 0.035);
+    } else {
+      for (const side of [-1, 1])
+        b.block(chrome, side * 0.38, 2.57, 0.64, 0.078, 0.12, 5.0);
+      for (let i = 0; i < 12; i++)
+        b.block('#c4cfc7', 0, 2.57, -1.62 + i * 0.41, 0.78, 0.075, 0.055);
+      for (const side of [-1, 1])
+        b.block('#d9b25b', side * 0.88, 2.45, 0.66, 0.18, 0.12, 3.95);
+    }
+    b.block(chrome, 0, 0.59, z + 0.015, w * 1.94, 0.13, 0.12);
+    contactShadow(model, w * 2.95, z * 2.65);
+  }
+  if (police) {
+    for (const side of [-1, 1])
+      b.block('#e8eee8', side * 0.905, 0.752, 0.06, 0.027, 0.38, 2.1);
+  }
+  if (kind === 'fire') {
+    b.block('#869795', 0, 1.28, z + 0.012, 1.52, 0.52, 0.04);
+    for (let i = 0; i < 4; i++)
+      b.block('#b6c2bc', 0, 1.1 + i * 0.115, z + 0.04, 1.44, 0.03, 0.028);
+    for (const side of [-1, 1]) {
+      b.block(
+        '#ffd070',
+        side * 0.44,
+        0.879,
+        z + 0.033,
+        0.86,
+        0.1,
+        0.025,
+        0,
+        0,
+        side * 0.21,
+      );
+      b.block('#414f51', side * 0.89, 1.32, z + 0.025, 0.21, 0.66, 0.08);
+      b.block('#ff7349', side * 0.89, 1.49, z + 0.08, 0.16, 0.19, 0.027);
+      b.block(chrome, side * 0.38, 2.77, 0.65, 0.077, 0.07, 4.2);
+    }
+    for (let i = 0; i < 9; i++)
+      b.block('#d2dfd3', 0, 2.77, -1.15 + i * 0.43, 0.77, 0.046, 0.047);
+  }
+  const barY = spec.lightY;
+  b.block(
+    '#364d58',
+    0,
+    barY - 0.052,
+    spec.lightZ,
+    police ? 1.07 : 1.5,
+    0.085,
+    0.28,
+  );
+  if (!police)
+    for (const side of [-1, 1])
+      b.block(
+        '#3c4f52',
+        side * w * 0.69,
+        barY - 0.058,
+        z - 0.13,
+        0.43,
+        0.085,
+        0.32,
+      );
+  b.finish(model);
+  const map = paint(384, 80, (ctx) => {
+    ctx.fillStyle = spec.body;
+    ctx.fillRect(0, 0, 384, 80);
+    ctx.fillStyle = spec.stripe;
+    ctx.fillRect(0, 67, 384, 13);
+    let labelX = 192;
+    if (van) {
+      ctx.fillStyle = spec.stripe;
+      ctx.save();
+      ctx.translate(41, 32);
+      for (let arm = 0; arm < 3; arm++) {
+        ctx.rotate(Math.PI / 3);
+        ctx.fillRect(-8, -25, 16, 50);
+      }
+      ctx.restore();
+      labelX = 220;
+    }
+    lettering(
+      ctx,
+      spec.label,
+      labelX,
+      50,
+      van ? 'bold 40px sans-serif' : 'bold 46px sans-serif',
+      spec.ink,
+    );
+  });
+  decal(
+    model,
+    map,
+    police ? 1.4 : van ? 1.93 : 2.1,
+    police ? 0.31 : 0.42,
+    0,
+    police ? 0.74 : van ? 1.62 : 1.79,
+    z + 0.05,
+    0,
+  );
+  for (const side of [-1, 1]) {
+    decal(
+      model,
+      map,
+      police ? 1.9 : 2.65,
+      police ? 0.35 : 0.42,
+      side * (w + 0.035),
+      police ? 0.76 : van ? 1.95 : 2.11,
+      police ? 0.06 : 1.27,
+      (side * Math.PI) / 2,
+    );
+  }
+  return model;
+}
+
+export function createCarFleet(scene, cars) {
+  if (!cars.length) return () => {};
+  const byModel = new Map();
+  for (const car of cars) {
+    const key = car.service || car.color + '/' + car.style;
+    if (!byModel.has(key)) byModel.set(key, []);
+    byModel.get(key).push(car);
+  }
+  function instances(geometry, material, capacity) {
+    const layer = new THREE.InstancedMesh(geometry, material, capacity);
+    layer.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    layer.count = 0;
+    // Each visible car already passes a world-space frustum test.
+    layer.frustumCulled = false;
+    scene.add(layer);
+    return layer;
+  }
+  function layers(template, count) {
+    return template.children
+      .filter((part) => part.material !== shade)
+      .map((part) => {
+        part.updateMatrix();
+        return {
+          layer: instances(part.geometry, part.material, count),
+          local: part.matrix,
+        };
+      });
+  }
+  const batches = [];
+  for (const states of byModel.values()) {
+    const { color, style, service } = states[0];
+    const spec = emergency[service];
+    const template = spec ? serviceVehicle(service) : createCar(color, style);
+    const near = layers(template, states.length);
+    const far = spec
+      ? near
+      : layers(createCar(color, style, true), states.length);
+    const shadow = template.children.find((part) => part.material === shade);
+    shadow.updateMatrix();
+    batches.push({ states, spec, near, far, shadow: shadow.matrix });
+  }
+  const shadows = instances(shadowPlane, shade, cars.length);
+  const signalCount = cars.filter((car) => emergency[car.service]).length;
+  const lights = signalCount
+    ? instances(box, new THREE.MeshBasicMaterial(), signalCount * 4)
+    : null;
+  const matrix = new THREE.Matrix4();
+  const frustum = new THREE.Frustum();
+  const sphere = new THREE.Sphere();
+  const lens = new THREE.Object3D();
+  const all = batches
+    .flatMap((batch) => [
+      ...batch.near,
+      ...(batch.near === batch.far ? [] : batch.far),
+    ])
+    .map((part) => part.layer);
+  all.push(shadows);
+  if (lights) all.push(lights);
+
+  return function update(distance, elapsed, camera) {
+    camera.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(
+      matrix.multiplyMatrices(
+        camera.projectionMatrix,
+        camera.matrixWorldInverse,
+      ),
+    );
+    for (const layer of all) layer.count = 0;
+    for (const { states, spec, near, far, shadow } of batches) {
+      for (const state of states) {
+        const gap = state.distance - distance;
+        if (gap <= -15 || gap >= 350) continue;
+        sphere.center.set(state.x, 1.1, -state.distance);
+        sphere.radius = spec ? spec.halfLength + 0.55 : 2.65;
+        if (!frustum.intersectsSphere(sphere)) continue;
+        transform.position.set(state.x, 0, -state.distance);
+        transform.rotation.set(0, state.heading, 0);
+        transform.scale.set(1, 1, 1);
+        transform.updateMatrix();
+        for (const { layer, local } of gap > 85 ? far : near) {
+          layer.setMatrixAt(
+            layer.count++,
+            matrix.multiplyMatrices(transform.matrix, local),
+          );
+        }
+        shadows.setMatrixAt(
+          shadows.count++,
+          matrix.multiplyMatrices(transform.matrix, shadow),
+        );
+        if (spec) {
+          const phase = Math.sin(elapsed * 8 + state.id * 0.81);
+          const rearPair = state.service !== 'police';
+          for (let lensIndex = 0; lensIndex < (rearPair ? 4 : 2); lensIndex++) {
+            const side = lensIndex % 2;
+            const rear = lensIndex >= 2;
+            lens.position.set(
+              (side * 2 - 1) * spec.halfWidth * (rear ? 0.69 : 0.34),
+              spec.lightY,
+              rear ? spec.halfLength - 0.13 : spec.lightZ,
+            );
+            lens.scale.set(rear ? 0.37 : spec.halfWidth * 0.6, 0.16, 0.32);
+            lens.updateMatrix();
+            lights.setMatrixAt(
+              lights.count,
+              matrix.multiplyMatrices(transform.matrix, lens.matrix),
+            );
+            colorValue
+              .setHex(spec.lamps[side])
+              .multiplyScalar(0.68 + 0.47 * phase * (side ? 1 : -1));
+            lights.setColorAt(lights.count++, colorValue);
+          }
+        }
+      }
+    }
+    for (const layer of all) {
+      layer.visible = layer.count > 0;
+      if (layer.visible) layer.instanceMatrix.needsUpdate = true;
+    }
+    if (lights?.count) lights.instanceColor.needsUpdate = true;
+  };
 }
 
 const outfits = [
@@ -723,7 +1083,7 @@ const outfits = [
 ];
 const travelers = [];
 
-function traveler(index) {
+export function createTraveler(index) {
   const style = index % outfits.length;
   if (!travelers[style]) {
     const [skin, shirt, pants, hair] = outfits[style];
@@ -790,6 +1150,13 @@ function walk(person, x, y, z, direction, rhythm, intensity) {
   person.children[4].rotation.x = step * 0.8;
 }
 
+export function queuePosition(stop, index) {
+  return {
+    x: 12.65 + (index % 2) * 0.36,
+    z: -stop.distance - 1.17 + index * 0.56,
+  };
+}
+
 function exchange(parts, bus, state, stop, elapsed, close) {
   const active = Boolean(stop && state.boarding);
   if (active && !parts.service) {
@@ -799,6 +1166,13 @@ function exchange(parts, bus, state, stop, elapsed, close) {
     const heading = state.heading || 0;
     parts.service = {
       stop,
+      off: state.alightTarget ?? stop.alight,
+      queue:
+        state.kind === 'bus'
+          ? null
+          : Array.from({ length: stop.board }, (_, i) =>
+              queuePosition(stop, i),
+            ),
       x: state.x,
       cos: Math.cos(heading),
       sin: Math.sin(heading),
@@ -808,28 +1182,40 @@ function exchange(parts, bus, state, stop, elapsed, close) {
   }
   if (!parts.service) return;
   const service = parts.service;
-  if (!active && service.ended === null) {
+  if (active) {
+    service.dwell = state.dwell;
+    service.boarded = state.boarded;
+    service.alighted = state.alighted;
+  } else if (service.ended === null) {
     if (service.stop === stop) {
       parts.crowd.visible = false;
       parts.service = null;
       return;
     }
     service.ended = elapsed;
+    const record = state.lastService;
+    const playerStop = record?.distance === service.stop.distance;
+    service.playerStop = playerStop;
+    service.boarded = playerStop ? record.boarded : service.stop.board;
+    service.alighted = playerStop ? record.alighted : service.off;
   }
-  const tail = active ? 0 : elapsed - service.ended;
-  if (tail > 3.6 || elapsed < service.begun) {
+  const tail = active ? 0 : Math.min(3.6, elapsed - service.ended);
+  if (
+    elapsed < service.begun ||
+    (!active && Math.abs(state.distance - service.stop.distance) > 70)
+  ) {
     parts.crowd.visible = false;
     parts.service = null;
     return;
   }
-  parts.crowd.visible = close && (bus.visible || (!active && tail < 2));
+  parts.crowd.visible = close;
   if (!parts.crowd.visible) return;
-  const off = service.stop.alight;
+  const off = service.off;
   const on = service.stop.board;
-  const dwell = active ? state.dwell : 1;
+  const dwell = service.dwell;
   const count = off + on;
   while (parts.people.length < count) {
-    const person = traveler(parts.people.length);
+    const person = createTraveler(parts.people.length);
     parts.crowd.add(person);
     parts.people.push(person);
   }
@@ -838,34 +1224,63 @@ function exchange(parts, bus, state, stop, elapsed, close) {
       person.visible = false;
       return;
     }
-    const outward = i < off;
-    const n = outward ? i : i - off;
-    const place = n / Math.max(1, (outward ? off : on) - 1);
-    const start = outward ? 0.08 + 0.13 * place : 0.32 + 0.22 * place;
-    const end = outward ? 0.48 + 0.14 * place : 0.76 + 0.16 * place;
+    const outward = i >= on;
+    const n = outward ? i - on : i;
+    const crosses = outward
+      ? (0.4 * (n + 1)) / off
+      : 0.4 + (0.6 * (n + 1)) / on;
+    const start = outward ? Math.max(0, crosses - 0.07) : crosses - 0.24;
+    const end = outward ? crosses + 0.17 : crosses;
     const progress = THREE.MathUtils.smoothstep(dwell, start, end);
-    person.visible = outward ? dwell >= start : progress < 1 && active;
+    const alighted = service.alighted ?? Math.floor((dwell * off) / 0.4);
+    const boarded =
+      service.boarded ?? Math.max(0, Math.floor(((dwell - 0.4) * on) / 0.6));
+    person.visible = outward
+      ? n < alighted || (active && dwell > start)
+      : n >= boarded && (active || !service.playerStop);
     if (!person.visible) return;
-    const journey = outward ? progress : 1 - progress;
+    let journey = outward ? progress : 1 - progress;
     const doorX = 0.91 * service.cos + doorCenter * service.sin;
     const doorZ = -0.91 * service.sin + doorCenter * service.cos;
-    const sidewalk = Math.max(doorX + 1.8, 12.5 - service.x) + (n % 2) * 0.36;
-    const x = THREE.MathUtils.lerp(doorX, sidewalk, journey) + tail * 0.32;
-    const spacing = outward ? -1.2 - n * 0.62 : 0.75 + n * 0.56;
-    const z = doorZ + spacing * journey * journey - tail * 1.25;
+    const waiting = !outward && service.queue?.[n];
+    const sidewalk = waiting
+      ? waiting.x - service.x
+      : Math.max(doorX + 1.8, 13.2 - service.x) + (n % 2) * 0.36;
+    if (!active) {
+      const curbEdge = THREE.MathUtils.clamp(
+        (11.8 - service.x - doorX) / (sidewalk - doorX),
+        0,
+        1,
+      );
+      journey = THREE.MathUtils.lerp(
+        Math.max(curbEdge, journey),
+        1,
+        Math.min(1, tail * 2),
+      );
+    }
+    const walkAway = outward ? tail : 0;
+    const x = THREE.MathUtils.lerp(doorX, sidewalk, journey) + walkAway * 0.32;
+    const spacing = waiting
+      ? waiting.z - parts.crowd.position.z - doorZ
+      : outward
+        ? -1.2 - n * 0.62
+        : 0.75 + n * 0.56;
+    const z = doorZ + spacing * journey * journey - walkAway * 1.25;
     const floor =
       0.65 * (1 - THREE.MathUtils.smoothstep(x, doorX + 0.17, doorX + 0.89));
     const curb = 0.26 * THREE.MathUtils.smoothstep(service.x + x, 11.42, 11.75);
     const facing =
       Math.atan2(-(sidewalk - doorX), -spacing * journey * 1.65) +
       (outward ? 0 : Math.PI);
-    const moving = (progress > 0 && progress < 1) || tail > 0;
+    const moving = active
+      ? progress > 0 && progress < 1
+      : tail > 0 && (tail < 0.5 || (outward && tail < 3.6));
     walk(
       person,
       x,
       floor + curb,
       z,
-      tail > 0 ? -0.24 : facing,
+      walkAway > 0 ? -0.24 : facing,
       elapsed * 11 + i * 1.9,
       moving ? 1 : 0.03,
     );
@@ -897,8 +1312,7 @@ export function poseBus(bus, state, stop, elapsed, close = true) {
     });
     const dwell = state.dwell || 0;
     const opening = state.boarding
-      ? THREE.MathUtils.smoothstep(dwell, 0, 0.1) *
-        (1 - THREE.MathUtils.smoothstep(dwell, 0.92, 1))
+      ? THREE.MathUtils.smoothstep(dwell, 0, 0.08)
       : 0;
     parts.doors.forEach((leaf, i) => {
       const sign = i === 0 ? -1 : 1;

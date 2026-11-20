@@ -1,5 +1,6 @@
 import './style.css';
 import { Race, STOPS, TRACK_LENGTH } from './race.js';
+import { CROSSINGS, getSignal } from './transit.js';
 import { createAudio } from './audio.js';
 
 const icons = {
@@ -52,8 +53,10 @@ const state = {
   launchUntil: 0,
 };
 let view, best, muted, returnFocus;
+const formatKg = new Intl.NumberFormat('es-AR');
+const bestKey = 'transito:marca';
 try {
-  best = Number(localStorage.getItem('bondi-rush:paradas:best'));
+  best = Number(localStorage.getItem(`bondi-rush:${bestKey}`));
   muted = localStorage.getItem('bondi-rush:mute') === '1';
 } catch {}
 function save(key, value) {
@@ -251,12 +254,37 @@ function updateHud() {
   const inBay = Math.abs(remaining) <= 13 && race.x >= 7.5;
   const seconds = Math.max(0, Math.ceil(race.timeLeft));
   showDirection(stop);
+  const front = race.nose;
+  const crossing = CROSSINGS.find(({ stopLine }) => stopLine >= front - 0.1);
+  const showSignal =
+    crossing && crossing.stopLine - front < 145 && !race.boarding;
+  $('signal-guide').hidden = !showSignal;
+  if (showSignal) {
+    const { phase, pedestrians } = getSignal(crossing, race.elapsed);
+    $('nav-arrow').hidden = true;
+    $('signal-guide').dataset.phase = phase;
+    const gap = Math.max(0, Math.round(crossing.stopLine - front));
+    $('signal-distance').textContent = `Semáforo · ${gap} m`;
+    $('signal-action').textContent =
+      phase === 'red'
+        ? pedestrians
+          ? 'Rojo · paso peatonal'
+          : 'Rojo · esperá'
+        : phase === 'yellow'
+          ? 'Amarillo · precaución'
+          : 'Verde · avanzá';
+  }
   $('clock').textContent = `${seconds} s`;
+  $('clock-label').textContent = race.waitingForSignal
+    ? 'Reloj en pausa'
+    : 'Tiempo restante';
   $('clock').parentElement.classList.toggle('urgent', seconds <= 10);
   $('speed').textContent = Math.round(race.speed);
-  $('progress-text').textContent =
-    `${race.stopIndex} / ${STOPS.length} paradas`;
-  $('on-board').textContent = `${race.passengers} a bordo`;
+  $('progress-text').textContent = `${race.served} / ${STOPS.length} completas`;
+  $('on-board').textContent =
+    `${race.passengers} a bordo · ${formatKg.format(race.massKg)} kg`;
+  $('condition').textContent =
+    `Daños ${Math.round(race.damage)} % · Infracciones ${race.violations}`;
   $('progress').style.width = `${(race.distance / TRACK_LENGTH) * 100}%`;
   $('impact').style.opacity = String(race.recentHit);
   $('stop-name').textContent = stop
@@ -271,8 +299,10 @@ function updateHud() {
   $('dwell-bar').hidden = !race.boarding;
   if (race.boarding) {
     $('dwell-bar').firstElementChild.style.width = `${race.dwell * 100}%`;
+    const toExit = race.alightTarget - race.alighted;
+    const toBoard = stop.board - race.boarded;
     $('stop-order').textContent =
-      `${stop.alight === 1 ? 'Baja' : 'Bajan'} ${stop.alight} · ${stop.board === 1 ? 'Sube' : 'Suben'} ${stop.board}. Esperá.`;
+      `Por bajar: ${toExit} · Por subir: ${toBoard}`;
   } else if (!stop) $('stop-order').textContent = 'Seguí hasta Retiro.';
   else if (inBay) $('stop-order').textContent = 'Frená hasta detenerte.';
   else if (remaining < 95)
@@ -281,9 +311,10 @@ function updateHud() {
     $('stop-order').textContent = 'Acercate al cordón derecho.';
   else $('stop-order').textContent = 'Pará a la derecha para ganar tiempo.';
 }
-function shout(message, duration = 1.6) {
+function shout(message, negative = false) {
   $('arcade-callout').textContent = message;
-  state.calloutUntil = race.elapsed + duration;
+  $('arcade-callout').classList.toggle('penalty', negative);
+  state.calloutUntil = race.elapsed + 2.4;
 }
 function schedule() {
   cancelAnimationFrame(state.frame);
@@ -311,13 +342,27 @@ function tick(now) {
       input[action] =
         keys.some((key) => held.has(key)) ||
         [...touches.values()].includes(action);
-    const lastStop = race.stopIndex;
+    const previousService = race.lastService;
+    const previousDamage = race.lastDamage;
+    const previousViolation = race.lastViolation;
     const wasBoarding = race.boarding;
     const timeBefore = Math.ceil(race.timeLeft);
     race.step(dt, input);
-    if (race.stopIndex > lastStop) {
-      audio.beep(true);
-      shout(`+${STOPS[lastStop].bonus} s · Parada completa`);
+    const messages = [];
+    let penalty = false;
+    if (race.lastService && race.lastService !== previousService) {
+      const service = race.lastService;
+      if (service.complete) {
+        audio.beep(true);
+        messages.push(`+${service.bonus} s · Parada completa`);
+        if (service.cleanBonus)
+          messages.push(`+${service.cleanBonus} s · Buen manejo`);
+      } else {
+        penalty = true;
+        messages.push(
+          `−${service.penalty} s · Servicio incompleto (${service.waiting} ${service.waiting === 1 ? 'pendiente' : 'pendientes'})`,
+        );
+      }
     } else if (race.boarding && !wasBoarding) {
       audio.doors();
     } else if (
@@ -327,6 +372,17 @@ function tick(now) {
     ) {
       audio.beep();
     }
+    if (race.lastDamage && race.lastDamage !== previousDamage) {
+      penalty = true;
+      messages.push(`−${race.lastDamage.penalty} s · Choque`);
+    }
+    if (race.lastViolation && race.lastViolation !== previousViolation) {
+      penalty = true;
+      messages.push(
+        `−${race.lastViolation.penalty} s · ${race.lastViolation.reason === 'red' ? 'Cruce en rojo' : 'Prioridad peatonal'}`,
+      );
+    }
+    if (messages.length) shout(messages.join('\n'), penalty);
     if (race.elapsed >= state.calloutUntil)
       $('arcade-callout').textContent = '';
     audio.engine(race.speed, true);
@@ -433,14 +489,10 @@ function failRace() {
   setMode('failed');
   $('countdown').textContent = '';
   $('arcade-callout').textContent = '';
-  const missed = race.failed === 'missed';
-  const text = missed
-    ? `En ${STOPS[race.stopIndex].name}, frená dentro de la zona amarilla junto al cordón derecho.`
-    : 'Ganás tiempo cada vez que completás una parada.';
   modal(
     'failed',
-    missed ? 'Parada pendiente' : 'Tiempo agotado',
-    `<p>${text}</p>`,
+    'Tiempo agotado',
+    `<p>Completaste ${race.served} de ${STOPS.length} paradas. Cada servicio completo te da más tiempo.</p>`,
     [
       [
         race.stopIndex ? 'Volver a la última parada' : 'Reiniciar carrera',
@@ -453,17 +505,24 @@ function failRace() {
 function finish() {
   clearInputs();
   setMode('finished');
-  const record = !(best > 0) || race.elapsed < best;
+  const result = Math.max(
+    0,
+    race.elapsed + race.penaltySeconds - race.cleanBonusSeconds,
+  );
+  const record = !(best > 0) || result < best;
   if (record) {
-    best = race.elapsed;
-    save('paradas:best', String(best));
+    best = result;
+    save(bestKey, String(best));
     showBest();
   }
   audio.beep(true);
   modal(
     'finish',
     'Llegaste a Retiro',
-    `<p>Completaste el recorrido en <strong>${timeLabel(race.elapsed)}</strong>.</p><p>${record ? 'Nueva marca personal.' : `Tu mejor marca es ${timeLabel(best)}.`}</p>`,
+    `<p><strong>Marca final · ${timeLabel(result)}</strong></p>
+     <p>Recorrido en ${timeLabel(race.elapsed)}. Penalizaciones: +${race.penaltySeconds} s. Buen manejo: −${race.cleanBonusSeconds} s.</p>
+     <p>Paradas completas: ${race.served} de ${STOPS.length}. Daños: ${Math.round(race.damage)} %.</p>
+     <p>${record ? 'Nueva marca personal.' : `Tu mejor marca es ${timeLabel(best)}.`}</p>`,
     [
       ['Correr de nuevo', startRace],
       ['Volver al inicio', backToGrid],
@@ -490,7 +549,7 @@ function showControls() {
   modal(
     'controls',
     'Al volante',
-    `<p>Un toque de dirección alcanza para corregir el rumbo. Mantené la tecla para doblar más.</p><dl class="controls-list">${list}</dl>`,
+    `<p>Con más pasajeros, empezá a frenar antes. En las paradas podés acelerar en cualquier momento. Si queda gente por subir o bajar, perdés tiempo.</p><p>Esperá el verde y cedé el paso a los peatones. Completá una parada sin choques ni infracciones en el tramo para ganar un bono.</p><dl class="controls-list">${list}</dl>`,
     [[live ? 'Seguir corriendo' : 'Volver', live ? resumeRace : closeModal]],
   );
 }
