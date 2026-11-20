@@ -3,6 +3,7 @@ import { Race, STOPS, TRACK_LENGTH } from './race.js';
 import { CROSSINGS, getSignal } from './transit.js';
 import { createAudio } from './audio.js';
 import { createMultiplayer } from './multiplayer.js';
+import { makeFrame, applyFrame, rankPlayers } from './group-frame.js';
 
 const icons = {
   horn: '<path d="M3 12h4l9-6v12l-9-4H3zM8 15l2 5h3l-2-4m8-7 2-2m-2 6h3"/>',
@@ -33,24 +34,46 @@ document.querySelectorAll('[data-icon]').forEach((el) => {
   el.innerHTML = icon(el.dataset.icon);
 });
 const race = new Race();
-let roomCode = '';
-const multiplayer = createMultiplayer((message, code) => {
-  roomCode = code;
-  $('room-status').textContent = code ? `${message} · ${code}` : message;
-  $('leave-room').hidden = !code;
-  document.querySelector('.solo').lastChild.textContent = code ? `Sala ${code}` : 'Un jugador';
+let roomCode = '',
+  roomMessage = '';
+let round, viewLoading;
+race.peers = new Map();
+const multiplayer = createMultiplayer({
+  status(message, code) {
+    roomCode = code;
+    roomMessage = message;
+    refreshLobby();
+  },
+  lobby: refreshLobby,
+  start: beginGroup,
+  frame(frame) {
+    if (round && !multiplayer.isHost && applyFrame(race, frame, multiplayer.id))
+      showGroupFrame(frame);
+  },
+  input(id, keys) {
+    round?.inputs.set(id, keys);
+  },
+  gone(id) {
+    if (round && multiplayer.isHost) race.removeDriver(id);
+  },
+  reset: returnToLobby,
 });
-race.peers = multiplayer.peers;
-$('host-room').onclick = () => multiplayer.host();
-$('join-room').onclick = () => multiplayer.join($('room-code').value);
-$('room-code').onkeydown = e => {
+$('host-room').onclick = () => {
+  audio.unlock();
+  multiplayer.host();
+};
+$('join-room').onclick = () => {
+  audio.unlock();
+  multiplayer.join($('room-code').value);
+};
+$('room-code').onkeydown = (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
-    multiplayer.join(e.currentTarget.value);
+    $('join-room').click();
   }
 };
-$('leave-room').onclick = multiplayer.leave;
-window.addEventListener('pagehide', multiplayer.leave);
+$('leave-room').onclick = () => multiplayer.leave();
+window.addEventListener('pagehide', () => multiplayer.leave());
 const audio = createAudio();
 const held = new Set();
 const touches = new Map();
@@ -200,6 +223,193 @@ function drawMap(progress = 0) {
     ctx.fill();
   }
 }
+function refreshLobby() {
+  const count = multiplayer.members.length;
+  const ready = multiplayer.readyCount;
+  $('room-status').textContent =
+    roomCode && multiplayer.connected
+      ? `Sala ${roomCode} · ${ready} de ${count} listos`
+      : roomMessage;
+  $('leave-room').hidden = !roomCode;
+  for (const id of ['host-room', 'join-room', 'room-code'])
+    $(id).hidden = !!roomCode;
+  const start = $('start');
+  start.disabled =
+    !!roomCode &&
+    !(
+      multiplayer.connected &&
+      multiplayer.isHost &&
+      count >= 2 &&
+      ready === count
+    );
+  $('start-label').textContent = !roomCode
+    ? 'Empezar carrera'
+    : multiplayer.isHost
+      ? 'Largar juntos'
+      : 'Esperando al anfitrión';
+  document.querySelector('.solo').lastChild.textContent = roomCode
+    ? `Sala ${roomCode}`
+    : 'Un jugador';
+  if (roomCode && multiplayer.connected && !round) {
+    const code = roomCode;
+    ensureView()
+      .then(() => {
+        if (roomCode === code && multiplayer.connected) multiplayer.setReady();
+      })
+      .catch(() => {
+        if (roomCode === code) {
+          multiplayer.leave();
+          $('room-status').textContent =
+            'No se pudo cargar el recorrido. Volvé a entrar.';
+        }
+      });
+  }
+}
+
+function ensureView() {
+  if (!viewLoading)
+    viewLoading = (async () => {
+      try {
+        const { createView } = await import('./view.js');
+        view = createView($('render'), race);
+      } catch {
+        const { createFallbackView } = await import('./fallback-view.js');
+        $('render').replaceChildren();
+        view = createFallbackView($('render'), race);
+      }
+    })().catch((error) => {
+      viewLoading = null;
+      throw error;
+    });
+  return viewLoading;
+}
+
+function beginGroup(ids) {
+  closeModal();
+  clearInputs();
+  cancelAnimationFrame(state.frame);
+  race.peers.clear();
+  round = { inputs: new Map(), countdown: 3, timer: null, complete: false };
+  if (multiplayer.isHost) race.startGroup(ids);
+  else race.reset();
+  state.countdown = 3;
+  state.previousHit = state.calloutUntil = 0;
+  state.launchUntil = 0.8;
+  $('arcade-callout').textContent = '';
+  $('countdown').textContent = '3';
+  $('pause').disabled = false;
+  $('pause').setAttribute('aria-label', 'Menú de carrera');
+  setMode('countdown');
+  view.resize();
+  view.draw(0);
+  updateHud();
+  if (multiplayer.isHost) {
+    let previous = performance.now(),
+      sent = -Infinity;
+    const advance = () => {
+      const now = performance.now();
+      const dt = Math.min((now - previous) / 1000, 0.25);
+      previous = now;
+      if (round.countdown > 0)
+        round.countdown = Math.max(0, round.countdown - dt);
+      else if (!round.complete) {
+        round.inputs.set(multiplayer.id, readInput());
+        race.stepGroup(dt, round.inputs);
+      }
+      if (now - sent < (round.complete ? 500 : 72)) return;
+      sent = now;
+      const frame = makeFrame(race, round.countdown);
+      multiplayer.broadcastFrame(frame);
+      race.peers.clear();
+      for (const p of frame.players)
+        if (p.id !== multiplayer.id && !p.finished && !p.failed)
+          race.peers.set(p.id, p);
+      showGroupFrame(frame);
+    };
+    round.timer = setInterval(advance, 1000 / 30);
+    advance();
+  }
+  groupFeedback = feedbackState();
+  schedule();
+}
+
+function showGroupFrame(frame) {
+  const previous = Math.ceil(state.countdown);
+  state.countdown = frame.countdown;
+  if (state.mode === 'countdown' && Math.ceil(frame.countdown) !== previous) {
+    audio.beep(frame.countdown === 0);
+    $('countdown').textContent = frame.countdown
+      ? Math.ceil(frame.countdown)
+      : '¡VAMOS!';
+  }
+  if (state.mode === 'countdown' && !frame.countdown) setMode('driving');
+  const ranked = rankPlayers(frame.players);
+  const place = ranked.findIndex((p) => p.id === multiplayer.id);
+  $('group-position').textContent =
+    `Puesto ${place + 1} de ${ranked.length} · ${timeLabel(Math.floor(frame.elapsed)).slice(0, 5)}`;
+  round.complete =
+    ranked.length > 0 &&
+    ranked.every((p) => p.finished || p.failed || p.disconnected);
+  if (race.finished || race.failed) groupResults(ranked);
+}
+
+function groupResults(players) {
+  if (state.modal !== 'results') {
+    clearInputs();
+    audio.engine(0, false);
+    setMode('finished');
+    modal(
+      'results',
+      race.finished ? 'Llegaste a Retiro' : 'Tiempo agotado',
+      '<p id="group-result-status"></p><ol id="group-results"></ol>',
+      [
+        [
+          multiplayer.isHost ? 'Volver a la sala' : 'Salir de la sala',
+          () =>
+            multiplayer.isHost ? multiplayer.endRace() : multiplayer.leave(),
+        ],
+      ],
+    );
+  }
+  const button = $('dialog').querySelector('button');
+  if (multiplayer.isHost) button.disabled = !round.complete;
+  $('group-result-status').textContent = round.complete
+    ? 'Clasificación final'
+    : 'La carrera sigue. Posiciones en vivo';
+  const rows = players.map((p) => {
+    const driver = `Colectivo ${p.slot + 1}${p.id === multiplayer.id ? ' (vos)' : ''}`;
+    const mark = p.finished
+      ? timeLabel(p.result)
+      : p.disconnected || p.failed === 'left'
+        ? 'Se retiró'
+        : p.failed
+          ? 'Tiempo agotado'
+          : `${Math.round(p.distance)} m`;
+    return `${driver} · ${mark}`;
+  });
+  const list = $('group-results');
+  if (list.textContent !== rows.join(''))
+    list.replaceChildren(
+      ...rows.map((text) => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        return li;
+      }),
+    );
+}
+
+function returnToLobby() {
+  if (!round) return;
+  clearInterval(round.timer);
+  round = null;
+  race.peers.clear();
+  race.reset();
+  $('group-position').textContent = '';
+  $('pause').setAttribute('aria-label', 'Pausar');
+  backToGrid();
+  refreshLobby();
+}
+
 function setMode(mode) {
   state.mode = mode;
   document.body.dataset.mode = mode;
@@ -208,6 +418,7 @@ function setMode(mode) {
   if (mode !== 'driving') audio.engine(0, false);
 }
 function clearInputs() {
+  if (round && !multiplayer.isHost) multiplayer.sendInput({});
   held.clear();
   touches.clear();
   document
@@ -279,7 +490,10 @@ function updateHud() {
     crossing && crossing.stopLine - front < 145 && !race.boarding;
   $('signal-guide').hidden = !showSignal;
   if (showSignal) {
-    const { phase, pedestrians } = getSignal(crossing, race.elapsed);
+    const { phase, pedestrians } = getSignal(
+      crossing,
+      race.groupElapsed ?? race.elapsed,
+    );
     $('nav-arrow').hidden = true;
     $('signal-guide').dataset.phase = phase;
     const gap = Math.max(0, Math.round(crossing.stopLine - front));
@@ -335,6 +549,75 @@ function shout(message, negative = false) {
   $('arcade-callout').classList.toggle('penalty', negative);
   state.calloutUntil = race.elapsed + 2.4;
 }
+function readInput() {
+  if (round && (document.hidden || state.modal || race.finished || race.failed))
+    return {};
+  const input = {};
+  for (const [action, keys] of Object.entries(driveKeys))
+    input[action] =
+      keys.some((key) => held.has(key)) ||
+      [...touches.values()].includes(action);
+  return input;
+}
+function feedbackState() {
+  return [
+    race.lastService,
+    race.lastDamage,
+    race.lastViolation,
+    race.boarding,
+    Math.ceil(race.timeLeft),
+  ];
+}
+let groupFeedback;
+function drivingFeedback([
+  previousService,
+  previousDamage,
+  previousViolation,
+  wasBoarding,
+  timeBefore,
+]) {
+  const messages = [];
+  let penalty = false;
+  if (race.lastService && race.lastService !== previousService) {
+    const service = race.lastService;
+    if (service.complete) {
+      audio.beep(true);
+      messages.push(`+${service.bonus} s · Parada completa`);
+      if (service.cleanBonus)
+        messages.push(`+${service.cleanBonus} s · Buen manejo`);
+    } else {
+      penalty = true;
+      messages.push(
+        `−${service.penalty} s · Servicio incompleto (${service.waiting} ${service.waiting === 1 ? 'pendiente' : 'pendientes'})`,
+      );
+    }
+  } else if (race.boarding && !wasBoarding) {
+    audio.doors();
+  } else if (
+    Math.ceil(race.timeLeft) < timeBefore &&
+    race.timeLeft <= 10 &&
+    race.timeLeft > 0
+  ) {
+    audio.beep();
+  }
+  if (race.lastDamage && race.lastDamage !== previousDamage) {
+    penalty = true;
+    messages.push(`−${race.lastDamage.penalty} s · Choque`);
+  }
+  if (race.lastViolation && race.lastViolation !== previousViolation) {
+    penalty = true;
+    messages.push(
+      `−${race.lastViolation.penalty} s · ${race.lastViolation.reason === 'red' ? 'Cruce en rojo' : 'Prioridad peatonal'}`,
+    );
+  }
+  if (messages.length) shout(messages.join('\n'), penalty);
+  if (race.elapsed >= state.calloutUntil) $('arcade-callout').textContent = '';
+  audio.engine(race.speed, true);
+  if (race.recentHit > state.previousHit + 0.1) audio.hit();
+  state.previousHit = race.recentHit;
+  if (race.elapsed > state.launchUntil) $('countdown').textContent = '';
+  updateHud();
+}
 function schedule() {
   cancelAnimationFrame(state.frame);
   state.last = performance.now();
@@ -343,6 +626,16 @@ function schedule() {
 function tick(now) {
   const dt = Math.min((now - state.last) / 1000, 0.25);
   state.last = now;
+  if (round) {
+    if (state.mode === 'driving') {
+      if (!multiplayer.isHost) multiplayer.sendInput(readInput());
+      drivingFeedback(groupFeedback);
+      groupFeedback = feedbackState();
+    }
+    view.draw(dt);
+    state.frame = requestAnimationFrame(tick);
+    return;
+  }
   if (state.mode === 'countdown') {
     const previous = Math.ceil(state.countdown);
     state.countdown -= dt;
@@ -356,60 +649,9 @@ function tick(now) {
       state.launchUntil = race.elapsed + 0.8;
     }
   } else if (state.mode === 'driving') {
-    const input = {};
-    for (const [action, keys] of Object.entries(driveKeys))
-      input[action] =
-        keys.some((key) => held.has(key)) ||
-        [...touches.values()].includes(action);
-    const previousService = race.lastService;
-    const previousDamage = race.lastDamage;
-    const previousViolation = race.lastViolation;
-    const wasBoarding = race.boarding;
-    const timeBefore = Math.ceil(race.timeLeft);
-    race.step(dt, input);
-    if (roomCode) multiplayer.send(race);
-    const messages = [];
-    let penalty = false;
-    if (race.lastService && race.lastService !== previousService) {
-      const service = race.lastService;
-      if (service.complete) {
-        audio.beep(true);
-        messages.push(`+${service.bonus} s · Parada completa`);
-        if (service.cleanBonus)
-          messages.push(`+${service.cleanBonus} s · Buen manejo`);
-      } else {
-        penalty = true;
-        messages.push(
-          `−${service.penalty} s · Servicio incompleto (${service.waiting} ${service.waiting === 1 ? 'pendiente' : 'pendientes'})`,
-        );
-      }
-    } else if (race.boarding && !wasBoarding) {
-      audio.doors();
-    } else if (
-      Math.ceil(race.timeLeft) < timeBefore &&
-      race.timeLeft <= 10 &&
-      race.timeLeft > 0
-    ) {
-      audio.beep();
-    }
-    if (race.lastDamage && race.lastDamage !== previousDamage) {
-      penalty = true;
-      messages.push(`−${race.lastDamage.penalty} s · Choque`);
-    }
-    if (race.lastViolation && race.lastViolation !== previousViolation) {
-      penalty = true;
-      messages.push(
-        `−${race.lastViolation.penalty} s · ${race.lastViolation.reason === 'red' ? 'Cruce en rojo' : 'Prioridad peatonal'}`,
-      );
-    }
-    if (messages.length) shout(messages.join('\n'), penalty);
-    if (race.elapsed >= state.calloutUntil)
-      $('arcade-callout').textContent = '';
-    audio.engine(race.speed, true);
-    if (race.recentHit > state.previousHit + 0.1) audio.hit();
-    state.previousHit = race.recentHit;
-    if (race.elapsed > state.launchUntil) $('countdown').textContent = '';
-    updateHud();
+    const previous = feedbackState();
+    race.step(dt, readInput());
+    drivingFeedback(previous);
     if (race.failed) {
       view.draw(dt);
       failRace();
@@ -426,6 +668,10 @@ function tick(now) {
 }
 async function startRace(fromCheckpoint = false) {
   if (state.mode === 'loading') return;
+  if (roomCode) {
+    multiplayer.startRace();
+    return;
+  }
   closeModal();
   clearInputs();
   audio.unlock();
@@ -441,16 +687,7 @@ async function startRace(fromCheckpoint = false) {
   $('countdown').textContent = 'Arrancando…';
   $('pause').disabled = true;
   try {
-    if (!view) {
-      try {
-        const { createView } = await import('./view.js');
-        view = createView($('render'), race);
-      } catch {
-        const { createFallbackView } = await import('./fallback-view.js');
-        $('render').replaceChildren();
-        view = createFallbackView($('render'), race);
-      }
-    }
+    await ensureView();
     view.resize();
     view.draw(0);
     state.countdown = 3;
@@ -460,7 +697,7 @@ async function startRace(fromCheckpoint = false) {
     $('countdown').textContent = '3';
     audio.beep();
     schedule();
-    if (document.hidden) pauseRace();
+    if (document.hidden && !round) pauseRace();
   } catch {
     backToGrid();
     modal(
@@ -484,6 +721,23 @@ function backToGrid() {
   $('start').focus({ preventScroll: true });
 }
 function pauseRace() {
+  if (round) {
+    if (state.modal || !['countdown', 'driving'].includes(state.mode)) return;
+    clearInputs();
+    modal(
+      'group-menu',
+      'Carrera en curso',
+      '<p>Los demás siguen corriendo.</p>',
+      [
+        ['Seguir', closeModal],
+        [
+          multiplayer.isHost ? 'Cerrar la sala' : 'Salir de la sala',
+          () => multiplayer.leave(),
+        ],
+      ],
+    );
+    return;
+  }
   if (!['countdown', 'driving'].includes(state.mode)) return;
   state.beforePause = state.mode;
   cancelAnimationFrame(state.frame);
@@ -551,6 +805,10 @@ function finish() {
 }
 function showControls() {
   const live = ['countdown', 'driving'].includes(state.mode);
+  if (live && round) {
+    pauseRace();
+    return;
+  }
   if (live) pauseRace();
   const rows = [
     ['Acelerar', ['W', '↑']],
@@ -603,7 +861,8 @@ window.addEventListener('keydown', (e) => {
         (state.modal === 'controls' && state.mode === 'paused')
       )
         resumeRace();
-      else if (['controls', 'error'].includes(state.modal)) closeModal();
+      else if (['controls', 'error', 'group-menu'].includes(state.modal))
+        closeModal();
     }
     if (e.key === 'Tab') {
       const items = [...$('dialog').querySelectorAll('button')];
@@ -641,12 +900,12 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => held.delete(e.code));
 window.addEventListener('blur', () => {
   clearInputs();
-  pauseRace();
+  if (!round) pauseRace();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearInputs();
-    pauseRace();
+    if (!round) pauseRace();
   }
 });
 for (const el of document.querySelectorAll('[data-drive]')) {

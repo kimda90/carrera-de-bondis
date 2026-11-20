@@ -17,6 +17,16 @@ Todos los vehículos pueden chocar entre sí. A igual velocidad, una autobomba e
 
 Los choques descuentan tiempo según la intensidad del impacto. Cruzar en rojo o sin respetar la prioridad peatonal cuesta cuatro segundos. Si completás una parada después de un tramo sin choques ni infracciones, ganás cuatro segundos adicionales. La marca final suma las penalizaciones al tiempo de recorrido y descuenta los bonos por buen manejo.
 
+## Cómo correr con amigos
+
+1. Elegí **Crear sala** y compartí el código de seis caracteres.
+2. Tus amigos ingresan el código y eligen **Entrar**. Pueden correr entre dos y ocho personas.
+3. Cuando todos hayan cargado el recorrido, elegí **Largar juntos**. La cuenta regresiva aparece en todas las pantallas.
+
+Todos ven el mismo tránsito y los colectivos pueden chocar entre sí. Cada jugador atiende sus paradas y tiene su propio tiempo restante. Al llegar a Retiro, gana quien tenga la mejor marca después de aplicar las penalizaciones y los bonos.
+
+El anfitrión mantiene la pestaña abierta durante la carrera. Si un invitado sale, los demás pueden seguir. Cuando termina la ronda, el anfitrión puede volver a la sala y dar una nueva largada.
+
 ## Cómo jugar en tu computadora
 
 Usá Node.js 20.19 o superior de la serie 20, o Node.js 22.12 o superior.

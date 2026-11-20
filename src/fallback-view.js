@@ -466,7 +466,7 @@ export function createFallbackView(container, race) {
             '#c1c8c5',
           );
       }
-      const lit = Math.floor(race.elapsed * 2 + vehicle.id) % 2 === 0;
+      const lit = Math.floor((race.groupElapsed ?? race.elapsed) * 2 + vehicle.id) % 2 === 0;
       const beacon = police ? '#64bcff' : fire ? '#ff604e' : '#58eac3';
       rectangle(
         -w * 0.72,
@@ -907,7 +907,7 @@ export function createFallbackView(container, race) {
     center =
       width * 0.5 +
       focal * 0.13 +
-      Math.sin(race.elapsed * 65) * race.recentHit * 3;
+      Math.sin((race.groupElapsed ?? race.elapsed) * 65) * race.recentHit * 3;
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, width, height);
     const sunX = center - focal * 0.12,
@@ -979,10 +979,10 @@ export function createFallbackView(container, race) {
     for (const crossing of CROSSINGS) {
       if (crossing.distance < eyeS - 3 || crossing.distance > eyeS + 490)
         continue;
-      const signal = getSignal(crossing, race.elapsed);
+      const signal = getSignal(crossing, (race.groupElapsed ?? race.elapsed));
       for (const x of [-12.35, 12.35])
         add(crossing.distance + 2.3, () => trafficLight(x, crossing, signal));
-      for (const walker of getWalkers(crossing, race.elapsed))
+      for (const walker of getWalkers(crossing, (race.groupElapsed ?? race.elapsed)))
         add(walker.distance, () =>
           person(walker.x, walker.distance, walker.style, walker.walk),
         );

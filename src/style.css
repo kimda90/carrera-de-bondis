@@ -199,6 +199,9 @@ main {
 .room-controls input { width: 9em; max-width: 100%; }
 .room-controls button:hover { border-color: var(--yellow); }
 #room-status { color: var(--yellow); overflow-wrap: anywhere; }
+.start:disabled, .modal-actions button:disabled { opacity: .65; cursor: default; }
+#group-position:empty { display: none; }
+#group-results { padding-inline-start: 1.6rem; line-height: 1.7; }
 body:not([data-mode='grid']) .room-controls { display: none; }
 .stage {
   position: relative;

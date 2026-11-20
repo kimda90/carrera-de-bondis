@@ -1,88 +1,295 @@
 import Peer from 'peerjs';
 
-const prefix = 'carrera-bondis-';
-const fields = ['x', 'distance', 'heading', 'speed'];
+const PREFIX = 'carrera-bondis-v2-';
+const CHANNEL = 'carrera-v2';
+const KEYS = ['gas', 'brake', 'left', 'right'];
+const MAX_PLAYERS = 8;
 
-export function createMultiplayer(onStatus) {
-  const peers = new Map();
+export function createMultiplayer(events, PeerClient = Peer) {
   const links = new Map();
-  let peer, room = '', hosting = false, ownPose, lastSend = -Infinity;
-  function status(message) { onStatus(message, room); }
-  function leave() {
+  const ready = new Set();
+  let peer,
+    room = '',
+    hosting = false,
+    active = false,
+    ids = [];
+  let round = 0,
+    sequence = 0,
+    inputSequence = 0,
+    lastMask = -1,
+    readySent = false;
+  const status = (message) => events.status(message, room);
+
+  function sendAll(message) {
+    for (const link of links.values()) if (link.open) link.send(message);
+  }
+
+  function lobby() {
+    if (hosting) sendAll({ type: 'lobby', ids, ready: [...ready], round });
+    events.lobby();
+  }
+
+  function leave(message = 'Sin conexión') {
     const old = peer;
+    const wasActive = active;
     peer = null;
     room = '';
-    hosting = false;
-    ownPose = null;
-    lastSend = -Infinity;
+    ids = [];
+    ready.clear();
     links.clear();
-    peers.clear();
+    hosting = active = false;
+    round = sequence = inputSequence = 0;
+    readySent = false;
     old?.destroy();
-    status('Sin conexión');
+    if (wasActive) events.reset();
+    status(typeof message === 'string' ? message : 'Sin conexión');
+    events.lobby();
   }
-  function deliver(message, except) {
-    for (const link of links.values())
-      if (link.open && link !== except) link.send(message);
+
+  function begin(number, drivers) {
+    round = number;
+    active = true;
+    sequence = 0;
+    lastMask = -1;
+    events.start([...drivers]);
   }
-  function connect(link, owner) {
-    link.on('error', () => { if (peer === owner) status('Falló la conexión con otro jugador'); });
-    if ((!hosting && link.peer !== prefix + room) || links.has(link.peer) || links.size >= 7) {
-      link.on('open', () => link.close());
-      return;
-    }
-    links.set(link.peer, link);
+
+  function attach(link, owner) {
+    let lastInput = 0;
     link.on('open', () => {
       if (peer !== owner) return link.close();
-      status('Sala conectada');
-      if (ownPose) link.send({ id: owner.id, pose: ownPose });
-      if (hosting) for (const [id, pose] of peers) link.send({ id, pose });
+      if (!hosting) return;
+      let rejection;
+      if (link.label !== CHANNEL) rejection = 'Actualizá el juego para unirte';
+      else if (active) rejection = 'La carrera ya empezó';
+      else if (ids.length >= MAX_PLAYERS) rejection = 'La sala está llena';
+      else if (links.has(link.peer)) rejection = 'Ya estás en la sala';
+      if (rejection) {
+        link.send({ type: 'reject', reason: rejection });
+        return link.close({ flush: true });
+      }
+      links.set(link.peer, link);
+      ids = [...ids, link.peer];
+      lobby();
     });
-    link.on('data', msg => {
-      if (peer !== owner || !msg || typeof msg !== 'object') return;
-      const id = hosting ? link.peer : msg.id;
-      if (typeof id !== 'string' || id.length > 100 || id === owner.id) return;
-      if (msg.left && !hosting) { peers.delete(id); return; }
-      if (!fields.every(k => Number.isFinite(msg.pose?.[k]))) return;
-      const pose = Object.fromEntries(fields.map(k => [k, msg.pose[k]]));
-      peers.set(id, pose);
-      if (hosting) deliver({ id, pose }, link);
-    });
-    link.on('close', () => {
+    function disconnected() {
       if (peer !== owner || links.get(link.peer) !== link) return;
       links.delete(link.peer);
-      peers.delete(link.peer);
-      if (hosting) deliver({ id: link.peer, left: true });
-      else { leave(); status('El anfitrión cerró la sala'); }
+      if (!hosting) return leave('El anfitrión cerró la sala');
+      ids = ids.filter((id) => id !== link.peer);
+      ready.delete(link.peer);
+      if (active) events.gone(link.peer);
+      lobby();
+    }
+    link.on('close', disconnected);
+    link.on('error', () => {
+      disconnected();
+      link.close();
+    });
+    link.on('data', (msg) => {
+      if (
+        peer !== owner ||
+        links.get(link.peer) !== link ||
+        !msg ||
+        typeof msg !== 'object'
+      )
+        return;
+      if (hosting) {
+        if (!active && msg.type === 'ready' && !ready.has(link.peer)) {
+          ready.add(link.peer);
+          lobby();
+        }
+        if (!active || msg.type !== 'input' || msg.round !== round) return;
+        if (
+          !Number.isSafeInteger(msg.seq) ||
+          msg.seq <= lastInput ||
+          !Number.isInteger(msg.mask) ||
+          msg.mask < 0 ||
+          msg.mask > 15
+        )
+          return;
+        lastInput = msg.seq;
+        events.input(
+          link.peer,
+          Object.fromEntries(
+            KEYS.map((key, i) => [key, Boolean(msg.mask & (1 << i))]),
+          ),
+        );
+        return;
+      }
+      if (msg.type === 'reject')
+        return leave(
+          typeof msg.reason === 'string'
+            ? msg.reason.slice(0, 100)
+            : 'Sala no disponible',
+        );
+      if (
+        msg.type === 'lobby' &&
+        Number.isSafeInteger(msg.round) &&
+        msg.round >= 0 &&
+        (!ids.length || msg.round === round)
+      ) {
+        if (
+          !Array.isArray(msg.ids) ||
+          !Array.isArray(msg.ready) ||
+          msg.ids.length > MAX_PLAYERS ||
+          msg.ids[0] !== link.peer ||
+          !msg.ids.includes(peer.id) ||
+          !msg.ids.every((id) => typeof id === 'string' && id.length <= 100) ||
+          new Set(msg.ids).size !== msg.ids.length
+        )
+          return;
+        round = msg.round;
+        const previous = ids;
+        ids = msg.ids.slice();
+        ready.clear();
+        for (const id of ids) if (msg.ready.includes(id)) ready.add(id);
+        if (!previous.length) status('Sala conectada');
+        if (active)
+          for (const id of previous) if (!ids.includes(id)) events.gone(id);
+        events.lobby();
+      } else if (
+        msg.type === 'start' &&
+        !active &&
+        msg.round === round + 1 &&
+        ids.length >= 2
+      ) {
+        begin(msg.round, ids);
+      } else if (
+        msg.type === 'frame' &&
+        active &&
+        msg.round === round &&
+        Number.isSafeInteger(msg.seq) &&
+        msg.seq > sequence &&
+        msg.snapshot &&
+        typeof msg.snapshot === 'object'
+      ) {
+        sequence = msg.seq;
+        events.frame(msg.snapshot);
+      } else if (msg.type === 'reset' && active && msg.round === round) {
+        active = false;
+        events.reset();
+        events.lobby();
+      }
     });
   }
-  function start(code, isHost) {
-    if (!/^[A-Z0-9]{6}$/.test(code)) { status('Ingresá un código de seis caracteres'); return; }
-    leave();
-    room = code;
+
+  function open(code, isHost) {
+    if (!/^[A-Z0-9]{6}$/.test(code))
+      return status('Ingresá un código de seis caracteres');
+    if (peer) leave();
     hosting = isHost;
+    room = code;
     status('Conectando…');
-    const owner = peer = isHost ? new Peer(prefix + code) : new Peer();
+    let owner;
+    try {
+      owner = peer = isHost ? new PeerClient(PREFIX + code) : new PeerClient();
+    } catch {
+      return leave('Este navegador no pudo abrir la conexión');
+    }
     owner.on('open', () => {
       if (peer !== owner) return;
-      if (isHost) status('Sala lista');
-      else connect(owner.connect(prefix + code, { reliable: true }), owner);
+      if (isHost) {
+        ids = [owner.id];
+        status('Sala lista');
+        lobby();
+      } else {
+        const link = owner.connect(PREFIX + code, {
+          label: CHANNEL,
+          reliable: true,
+        });
+        links.set(link.peer, link);
+        attach(link, owner);
+      }
     });
-    owner.on('connection', link => { if (peer === owner) connect(link, owner); });
-    owner.on('error', err => {
+    owner.on('connection', (link) => {
+      if (peer === owner && hosting) attach(link, owner);
+      else link.close();
+    });
+    owner.on('error', (error) => {
       if (peer !== owner) return;
-      leave();
-      status(err.type === 'peer-unavailable' ? 'No se encontró la sala' : 'No se pudo conectar. Volvé a intentar');
+      leave(
+        error.type === 'peer-unavailable'
+          ? 'No se encontró la sala'
+          : 'Falló la conexión. Volvé a intentar',
+      );
+    });
+    owner.on('close', () => {
+      if (peer === owner) leave('Se cerró la conexión');
     });
   }
+
   return {
-    peers, leave,
-    host() { start(crypto.randomUUID().replaceAll('-', '').slice(0, 6).toUpperCase(), true); },
-    join(id) { start(String(id).trim().toUpperCase(), false); },
-    send(pose) {
-      if (!peer?.open || performance.now() - lastSend < 65 || !fields.every(k => Number.isFinite(pose?.[k]))) return;
-      lastSend = performance.now();
-      ownPose = Object.fromEntries(fields.map(k => [k, pose[k]]));
-      deliver({ id: peer.id, pose: ownPose });
+    get id() {
+      return peer?.id ?? '';
+    },
+    get isHost() {
+      return hosting;
+    },
+    get members() {
+      return ids.slice();
+    },
+    get readyCount() {
+      return ready.size;
+    },
+    get roundActive() {
+      return active;
+    },
+    get connected() {
+      return ids.length > 0;
+    },
+    host() {
+      open(crypto.randomUUID().slice(0, 6).toUpperCase(), true);
+    },
+    join(code) {
+      open(String(code).trim().toUpperCase(), false);
+    },
+    leave,
+    setReady() {
+      if (!peer || active || readySent || !ids.includes(peer.id)) return;
+      readySent = true;
+      if (hosting) {
+        ready.add(peer.id);
+        lobby();
+      } else links.get(ids[0])?.send({ type: 'ready' });
+    },
+    startRace() {
+      if (!hosting || active || ids.length < 2 || ready.size !== ids.length)
+        return false;
+      sendAll({ type: 'start', round: round + 1 });
+      begin(round + 1, ids);
+      return true;
+    },
+    sendInput(keys) {
+      if (!active || hosting || !keys) return;
+      const mask = KEYS.reduce(
+        (bits, key, i) => bits | (Number(keys[key] === true) << i),
+        0,
+      );
+      if (mask === lastMask) return;
+      lastMask = mask;
+      links
+        .get(ids[0])
+        ?.send({ type: 'input', round, seq: ++inputSequence, mask });
+    },
+    broadcastFrame(snapshot) {
+      if (!active || !hosting) return;
+      const packet = { type: 'frame', round, seq: ++sequence, snapshot };
+      for (const link of links.values()) {
+        if (
+          link.open &&
+          !link.bufferSize &&
+          (link.dataChannel?.bufferedAmount ?? 0) < 32768
+        )
+          link.send(packet);
+      }
+    },
+    endRace() {
+      if (!hosting || !active) return;
+      active = false;
+      sendAll({ type: 'reset', round });
+      events.reset();
+      lobby();
     },
   };
 }

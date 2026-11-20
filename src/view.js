@@ -62,7 +62,8 @@ export function createView(container, race) {
   }
 
   function draw(dt = 0) {
-    const { distance, x, heading, speed, elapsed } = race;
+    const { distance, x, heading, speed } = race;
+    const elapsed = race.groupElapsed ?? race.elapsed;
     const stop = STOPS[race.stopIndex];
     world.update(distance, elapsed, race);
     bus.position.set(x, 0, -distance);
