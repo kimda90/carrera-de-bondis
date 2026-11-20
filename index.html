@@ -158,6 +158,14 @@
           ></section>
         </div>
       </section>
+      <section class="room-controls" aria-label="Multijugador">
+        <strong>Jugá con amigos</strong>
+        <button id="host-room" type="button">Crear sala</button>
+        <input id="room-code" type="text" aria-label="Código de sala" placeholder="Código de sala" autocomplete="off" autocapitalize="none" spellcheck="false" />
+        <button id="join-room" type="button">Entrar</button>
+        <button id="leave-room" type="button" hidden>Salir de la sala</button>
+        <span id="room-status" role="status"></span>
+      </section>
       <div class="dashboard">
         <section class="dash-card course-card" aria-labelledby="course-title">
           <div class="card-head">

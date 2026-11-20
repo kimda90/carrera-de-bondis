@@ -2,6 +2,7 @@ import './style.css';
 import { Race, STOPS, TRACK_LENGTH } from './race.js';
 import { CROSSINGS, getSignal } from './transit.js';
 import { createAudio } from './audio.js';
+import { createMultiplayer } from './multiplayer.js';
 
 const icons = {
   horn: '<path d="M3 12h4l9-6v12l-9-4H3zM8 15l2 5h3l-2-4m8-7 2-2m-2 6h3"/>',
@@ -32,6 +33,24 @@ document.querySelectorAll('[data-icon]').forEach((el) => {
   el.innerHTML = icon(el.dataset.icon);
 });
 const race = new Race();
+let roomCode = '';
+const multiplayer = createMultiplayer((message, code) => {
+  roomCode = code;
+  $('room-status').textContent = code ? `${message} · ${code}` : message;
+  $('leave-room').hidden = !code;
+  document.querySelector('.solo').lastChild.textContent = code ? `Sala ${code}` : 'Un jugador';
+});
+race.peers = multiplayer.peers;
+$('host-room').onclick = () => multiplayer.host();
+$('join-room').onclick = () => multiplayer.join($('room-code').value);
+$('room-code').onkeydown = e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    multiplayer.join(e.currentTarget.value);
+  }
+};
+$('leave-room').onclick = multiplayer.leave;
+window.addEventListener('pagehide', multiplayer.leave);
 const audio = createAudio();
 const held = new Set();
 const touches = new Map();
@@ -348,6 +367,7 @@ function tick(now) {
     const wasBoarding = race.boarding;
     const timeBefore = Math.ceil(race.timeLeft);
     race.step(dt, input);
+    if (roomCode) multiplayer.send(race);
     const messages = [];
     let penalty = false;
     if (race.lastService && race.lastService !== previousService) {
@@ -573,6 +593,7 @@ $('full').onclick = async () => {
 };
 document.addEventListener('fullscreenchange', showFull);
 window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement) return;
   if (e.altKey || e.metaKey || e.ctrlKey) return;
   if (state.modal) {
     if (e.key === 'Escape' && !e.repeat) {

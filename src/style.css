@@ -180,6 +180,26 @@ footer,
 main {
   padding: 26px 0 18px;
 }
+.room-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0;
+}
+.room-controls strong { margin-right: 4px; }
+.room-controls button, .room-controls input {
+  border: 1px solid #626659;
+  border-radius: 5px;
+  padding: 7px 10px;
+  color: #fff4dd;
+  background: #262a24;
+  font: inherit;
+}
+.room-controls input { width: 9em; max-width: 100%; }
+.room-controls button:hover { border-color: var(--yellow); }
+#room-status { color: var(--yellow); overflow-wrap: anywhere; }
+body:not([data-mode='grid']) .room-controls { display: none; }
 .stage {
   position: relative;
   isolation: isolate;

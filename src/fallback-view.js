@@ -567,8 +567,8 @@ export function createFallbackView(container, race) {
       '#424a4b',
     );
   }
-  function bus(v) {
-    const { sides, rear, body } = skins.get(v);
+  function bus(v, skin = v) {
+    const { sides, rear, body } = skins.get(skin);
     const a = v.heading,
       sin = Math.sin(a),
       cos = Math.cos(a);
@@ -995,6 +995,10 @@ export function createFallbackView(container, race) {
         });
       else add(v.distance - v.halfLength, () => car(v));
     }
+    race.peers?.forEach((v) => {
+      if (!skins.has('rival')) cacheLivery('rival', busLivery(0x25d9df, 1));
+      add(v.distance - 4.1, () => bus(v, 'rival'));
+    });
     add(race.distance - 4.1, () => {
       bus(race);
       if (race.boarding) transfer(race);

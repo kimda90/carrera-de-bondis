@@ -20,6 +20,8 @@ export function createView(container, race) {
   const world = createWorld(scene);
   const camera = new THREE.PerspectiveCamera(57, 1, 0.2, 1000);
   const bus = createBus();
+  const rivals = new Map();
+  let rivalTemplate;
   bus.rotation.order = 'YXZ';
   scene.add(bus);
   const updateCars = createCarFleet(
@@ -66,6 +68,30 @@ export function createView(container, race) {
     bus.position.set(x, 0, -distance);
     bus.rotation.y = heading;
     poseBus(bus, race, stop, elapsed);
+    for (const [id, model] of rivals) {
+      if (race.peers?.has(id)) continue;
+      scene.remove(model);
+      rivals.delete(id);
+    }
+    race.peers?.forEach((state, id) => {
+      let model = rivals.get(id);
+      if (!model) {
+        rivalTemplate ??= createBus(0x25d9df, 1);
+        model = rivalTemplate.clone();
+        rivals.set(id, model);
+        scene.add(model);
+        model.position.set(state.x, 0, -state.distance);
+        model.rotation.y = state.heading;
+      }
+      const gap = state.distance - distance;
+      model.visible = gap > -20 && gap < 350;
+      const snap = !dt || Math.abs(model.position.z + state.distance) > 12;
+      const blend = snap ? 1 : 1 - Math.exp(-dt * 16);
+      model.position.x += (state.x - model.position.x) * blend;
+      model.position.z += (-state.distance - model.position.z) * blend;
+      const turn = state.heading - model.rotation.y;
+      model.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * blend;
+    });
     buses.forEach(({ state, model }) => {
       const gap = state.distance - distance;
       model.visible = gap > -15 && gap < 350;
