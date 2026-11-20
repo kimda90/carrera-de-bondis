@@ -273,12 +273,12 @@ function updateHud() {
     $('dwell-bar').firstElementChild.style.width = `${race.dwell * 100}%`;
     $('stop-order').textContent =
       `${stop.alight === 1 ? 'Baja' : 'Bajan'} ${stop.alight} · ${stop.board === 1 ? 'Sube' : 'Suben'} ${stop.board}. Esperá.`;
-  } else if (!stop) $('stop-order').textContent = '¡Último tramo!';
-  else if (inBay) $('stop-order').textContent = 'Frená del todo y esperá.';
+  } else if (!stop) $('stop-order').textContent = 'Seguí hasta Retiro.';
+  else if (inBay) $('stop-order').textContent = 'Frená hasta detenerte.';
   else if (remaining < 95)
-    $('stop-order').textContent = '¡Frená en la zona amarilla!';
+    $('stop-order').textContent = 'Frená en la zona amarilla.';
   else if (remaining < 200)
-    $('stop-order').textContent = 'Andá arrimándote al cordón derecho.';
+    $('stop-order').textContent = 'Acercate al cordón derecho.';
   else $('stop-order').textContent = 'Pará a la derecha para ganar tiempo.';
 }
 function shout(message, duration = 1.6) {
@@ -317,7 +317,7 @@ function tick(now) {
     race.step(dt, input);
     if (race.stopIndex > lastStop) {
       audio.beep(true);
-      shout(`+${STOPS[lastStop].bonus} s · ¡Dale gas!`);
+      shout(`+${STOPS[lastStop].bonus} s · Parada completa`);
     } else if (race.boarding && !wasBoarding) {
       audio.doors();
     } else if (
@@ -389,7 +389,7 @@ async function startRace(fromCheckpoint = false) {
     backToGrid();
     modal(
       'error',
-      'No arrancó el bondi',
+      'Recorrido no disponible',
       '<p>No se pudo cargar el recorrido. Revisá la conexión y probá de nuevo.</p>',
       [
         ['Probar de nuevo', startRace],
@@ -416,7 +416,7 @@ function pauseRace() {
   $('countdown').textContent = '';
   modal('pause', 'Carrera en pausa', '', [
     ['Seguir', resumeRace],
-    ['Volver a largar', startRace],
+    ['Reiniciar carrera', startRace],
     ['Volver al inicio', backToGrid],
   ]);
 }
@@ -435,15 +435,15 @@ function failRace() {
   $('arcade-callout').textContent = '';
   const missed = race.failed === 'missed';
   const text = missed
-    ? `Te pasaste de ${STOPS[race.stopIndex].name}. Frená junto al cordón derecho, dentro de la zona amarilla.`
-    : 'El reloj llegó a cero. Cada parada completa te da más tiempo.';
+    ? `En ${STOPS[race.stopIndex].name}, frená dentro de la zona amarilla junto al cordón derecho.`
+    : 'Ganás tiempo cada vez que completás una parada.';
   modal(
     'failed',
-    missed ? '¡Era ahí!' : '¡Se acabó el tiempo!',
+    missed ? 'Parada pendiente' : 'Tiempo agotado',
     `<p>${text}</p>`,
     [
       [
-        race.stopIndex ? 'Volver a la última parada' : 'Volver a largar',
+        race.stopIndex ? 'Volver a la última parada' : 'Reiniciar carrera',
         () => startRace(true),
       ],
       ['Volver al inicio', backToGrid],
@@ -462,8 +462,8 @@ function finish() {
   audio.beep(true);
   modal(
     'finish',
-    '¡Llegaste!',
-    `<p>Hiciste las cuatro paradas y llegaste a Retiro en <strong>${timeLabel(race.elapsed)}</strong>.</p><p>${record ? '¡Mejoraste tu marca!' : `Tu mejor marca es ${timeLabel(best)}.`}</p>`,
+    'Llegaste a Retiro',
+    `<p>Completaste el recorrido en <strong>${timeLabel(race.elapsed)}</strong>.</p><p>${record ? 'Nueva marca personal.' : `Tu mejor marca es ${timeLabel(best)}.`}</p>`,
     [
       ['Correr de nuevo', startRace],
       ['Volver al inicio', backToGrid],
