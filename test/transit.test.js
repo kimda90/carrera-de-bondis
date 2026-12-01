@@ -29,7 +29,7 @@ test('walkers cross in both directions during red and wait at either curb', () =
 });
 
 test('queued traffic waits for people to cross and proceeds on green', () => {
-  const race = new Race();
+  const race = new Race(() => 0.5);
   const crossing = CROSSINGS[0];
   let lead;
   for (let tick = 0; tick < 60 * 40; tick++) {
@@ -48,7 +48,7 @@ test('queued traffic waits for people to cross and proceeds on green', () => {
 });
 
 test('cross traffic enters from both sides while the avenue has a red light', () => {
-  const race = new Race();
+  const race = new Race(() => 0.5);
   const cars = race.traffic.filter((car) => car.cross === 0);
   const crossed = new Set();
   for (let tick = 0; tick < 60 * 50; tick++) {

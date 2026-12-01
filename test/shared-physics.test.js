@@ -23,7 +23,7 @@ test('all drivers collide in one world and each bus receives its own damage', ()
   assert.equal(guest.crashes, 1);
   assert.equal(race.crashes, 1);
   assert.equal(idle.crashes, 0);
-  assert.ok(guest.penaltySeconds > 0);
+  assert.ok(guest.score < 0);
   assert.equal(guest.elapsed, race.groupElapsed);
   assert.equal(race.elapsed, guest.elapsed);
   race.removeDriver('guest');
@@ -45,6 +45,8 @@ test('the group clock and traffic keep running after the host arrives', () => {
   race.player.position.z = -TRACK_LENGTH;
   race.stepGroup(1 / 60);
   assert.ok(race.finished);
+  assert.equal(race.transported, 3);
+  assert.equal(race.score, 500 + 3 * 30);
   const finishTime = race.elapsed;
   const trafficPosition = race.traffic[0].distance;
   race.stepGroup(0.25, new Map([['guest', { gas: true }]]));

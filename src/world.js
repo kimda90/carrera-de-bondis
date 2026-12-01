@@ -2,44 +2,15 @@ import * as THREE from 'three';
 import { STOPS, TRACK_LENGTH } from './race.js';
 import { CROSSINGS, getSignal, getWalkers } from './transit.js';
 import { createTraveler, queuePosition } from './vehicles.js';
+import { AVENUES, CROSS_STREETS, OBELISCO, PLAZA, PLAZA_ROADS, ROAD_LIMITS, ROAD_PROPS } from './map.js';
 
-const BLOCK = 120;
-const OBELISCO_DISTANCE = 1780;
-const CROSS_STREETS = [
-  'Av. San Juan',
-  'Humberto 1º',
-  'Carlos Calvo',
-  'Estados Unidos',
-  'Av. Independencia',
-  'Chile',
-  'México',
-  'Venezuela',
-  'Av. Belgrano',
-  'Moreno',
-  'Adolfo Alsina',
-  'Av. de Mayo',
-  'Rivadavia',
-  'Bartolomé Mitre',
-  'Sarmiento',
-  'Av. Corrientes',
-  'Lavalle',
-  'Tucumán',
-  'Viamonte',
-  'Av. Córdoba',
-  'Paraguay',
-  'Marcelo T. de Alvear',
-  'Av. Santa Fe',
-  'Juncal',
-  'Arroyo',
-  'Av. del Libertador',
-];
 const DISTRICTS = new Map([
-  [0, 'Constitución'],
-  [4, 'Monserrat'],
-  [12, 'San Nicolás'],
-  [19, 'Retiro'],
+  ['Av. Juan de Garay', 'Constitución'],
+  ['Av. Independencia', 'Monserrat'],
+  ['Rivadavia', 'San Nicolás'],
+  ['Av. Córdoba', 'Retiro'],
 ]);
-const ROAD = '#585063';
+const ROAD = '#5e6570';
 const GLASS = ['#405c69', '#536f79', '#799195', '#435b64'];
 const FACADES = [
   '#e5b077',
@@ -256,17 +227,17 @@ function stopPaint(bay, name = '') {
 }
 
 function sky(scene) {
-  scene.background = new THREE.Color('#ffc78e');
-  scene.fog = new THREE.FogExp2('#eab99e', 0.00255);
+  scene.background = new THREE.Color('#c4eaf6');
+  scene.fog = new THREE.FogExp2('#c1e4f2', 0.0017);
   const dome = new THREE.Mesh(
     new THREE.SphereGeometry(1, 32, 16),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        horizon: { value: new THREE.Color('#ffd995') },
-        middle: { value: new THREE.Color('#efa399') },
-        zenith: { value: new THREE.Color('#8a81ba') },
+        horizon: { value: new THREE.Color('#d3edfc') },
+        middle: { value: new THREE.Color('#65b9ef') },
+        zenith: { value: new THREE.Color('#1769ce') },
       },
       vertexShader: `
       varying vec3 direction;
@@ -284,7 +255,7 @@ function sky(scene) {
         float height = normalize(direction).y;
         vec3 skyColor = mix(horizon, middle, smoothstep(-0.025, 0.17, height));
         skyColor = mix(skyColor, zenith, smoothstep(0.10, 0.58, height));
-        float sun = distance(normalize(direction), normalize(vec3(-0.12, 0.092, -1.0)));
+        float sun = distance(normalize(direction), normalize(vec3(-0.43, 0.42, -1.0)));
         skyColor = mix(skyColor, vec3(1.0, 0.85, 0.58), (1.0 - smoothstep(0.03, 0.23, sun)) * 0.58);
         skyColor = mix(skyColor, vec3(1.0, 0.94, 0.77), 1.0 - smoothstep(0.029, 0.031, sun));
         gl_FragColor = vec4(skyColor, 1.0);
@@ -295,14 +266,14 @@ function sky(scene) {
   dome.frustumCulled = false;
   dome.renderOrder = -100;
   scene.add(dome);
-  scene.add(new THREE.HemisphereLight('#f0dfeb', '#aa95a9', 1.35));
-  const sun = new THREE.DirectionalLight('#ffe0ae', 2.25);
+  scene.add(new THREE.HemisphereLight('#e9f7ff', '#8392a1', 1.48));
+  const sun = new THREE.DirectionalLight('#fff5d9', 2.15);
   sun.position.set(-62, 65, 47);
   scene.add(sun);
 
   const cloudGeo = new THREE.IcosahedronGeometry(1, 0);
   const cloudMat = new THREE.MeshBasicMaterial({
-    color: '#ffcead',
+    color: '#fff8eb',
     fog: false,
   });
   const clouds = new THREE.InstancedMesh(cloudGeo, cloudMat, 80);
@@ -327,7 +298,7 @@ function sky(scene) {
 function createObelisco() {
   const landmark = new THREE.Group();
   landmark.name = 'Obelisco';
-  landmark.position.x = -17.4;
+  landmark.position.set(OBELISCO.x, 0, -OBELISCO.distance);
   landmark.scale.y = 1.18;
   function piece(kind, x, y, z, w, h, d, tint) {
     const mesh = new THREE.Mesh(
@@ -341,8 +312,8 @@ function createObelisco() {
   piece('box', 0, 0.35, 0, 8.9, 0.52, 9.9, '#d1baa0');
   piece('box', 0, 0.75, 0, 7.9, 0.36, 8.9, '#ecdbbb');
   piece('box', 0, 1.1, 0, 6.8, 0.35, 7.4, '#ddc8a7');
-  piece('shaft', 0, 26.65, 0, 5.85, 51, 5.85, '#f2ddad');
-  piece('tip', 0, 54.7, 0, 3.05, 5.1, 3.05, '#f6e2bb');
+  piece('shaft', 0, 26.65, 0, 5.85, 51, 5.85, '#f4eee1');
+  piece('tip', 0, 54.7, 0, 3.05, 5.1, 3.05, '#fff9e6');
   piece('box', 0, 49.8, 1.64, 0.51, 1.62, 0.08, '#776f62');
   piece('box', 1.64, 49.8, 0, 0.08, 1.62, 0.51, '#8b806f');
   piece('box', 0, 4.9, 2.82, 1.21, 1.75, 0.09, '#b5a489');
@@ -535,7 +506,7 @@ export function createWorld(scene) {
   const obelisco = createObelisco();
   scene.add(obelisco);
   const asphalt = makeAsphalt();
-  const roadGeo = new THREE.PlaneGeometry(115, BLOCK).rotateX(-Math.PI / 2);
+  const roadGeo = new THREE.PlaneGeometry(250, 1).rotateX(-Math.PI / 2);
   const signGeo = new THREE.PlaneGeometry(1, 1);
   const shopSigns = SHOPS.map((name, i) =>
     signMaterial(
@@ -545,7 +516,7 @@ export function createWorld(scene) {
     ),
   );
   const avenueSign = signMaterial('Av. 9 de Julio', '#294f47', '#f1e9cc');
-  const crossStreets = CROSS_STREETS.map((name) =>
+  const crossStreets = CROSS_STREETS.map(({ name }) =>
     signMaterial(name, '#294f47', '#fff0cc'),
   );
   const bayGeo = new THREE.PlaneGeometry(4, 26).rotateX(-Math.PI / 2);
@@ -562,17 +533,20 @@ export function createWorld(scene) {
   const lensMaterial = new THREE.MeshBasicMaterial();
   const haloMaterial = signalHalo();
 
-  for (let block = -1; block <= TRACK_LENGTH / BLOCK + 1; block++) {
+  for (let block = -1; block < CROSS_STREETS.length; block++) {
+    const street = CROSS_STREETS[block];
+    const start = street?.distance ?? -130;
+    const span = (CROSS_STREETS[block + 1]?.distance ?? start + 140) - start;
     const root = new THREE.Group();
     const batches = new Map();
     const rand = randomSource((block + 3) * 3217);
     const pick = (items) => items[Math.floor(rand() * items.length)];
-    const near = 4 - block * BLOCK;
+    const near = 8 - start;
     const crossing = CROSSINGS.find(
-      (item) => item.distance === block * BLOCK - 5,
+      (item) => item.distance === start - 5,
     );
     scene.add(root);
-    chunks.push({ root, near });
+    chunks.push({ root, near, span });
 
     function shape(kind, x, y, z, w, h, d, tint, rotation = 0, tilt = 0) {
       let batch = batches.get(kind);
@@ -665,14 +639,14 @@ export function createWorld(scene) {
     function streetSign(x, z) {
       const metal = '#4e5655';
       const side = Math.sign(x);
-      shape('round', x, 2.8, z, 0.16, 5.55, 0.16, metal);
+      shape('round', x, 1.91, z, 0.12, 3.82, 0.12, metal);
       sign(
         crossStreets[block] ?? avenueSign,
-        x - side * 2.1,
-        5.22,
-        z + 0.13,
-        4.25,
-        0.78,
+        x + side * 1.2,
+        3.57,
+        z + 0.1,
+        2.74,
+        0.52,
       );
     }
     function signals() {
@@ -781,7 +755,7 @@ export function createWorld(scene) {
           lastWalk = pedestrians;
         }
         const ahead = crossing.distance - distance;
-        crowd.visible = ahead > -30 && ahead < 210;
+        crowd.visible = Math.abs(ahead) < 210;
         if (crowd.visible) draw(elapsed);
       });
     }
@@ -1042,59 +1016,41 @@ export function createWorld(scene) {
       box(x, 1.81 * h, z, 0.28, 0.13 * h, 0.25, '#5c5049');
     }
 
-    const cz = near - BLOCK / 2;
+    const cz = near - span / 2;
     const road = new THREE.Mesh(roadGeo, asphalt);
-    road.position.set(0, -0.03, cz);
+    road.position.set(-15, -0.03, cz);
+    road.scale.z = span;
     root.add(road);
     // Leave a cross street between the ends of each block.
-    const islandZ = near - 66;
-    box(-17.5, 0.09, islandZ, 10.2, 0.24, 102, '#cebca6');
-    const nearPlaza = Math.abs(-islandZ - OBELISCO_DISTANCE) < BLOCK;
-    box(
-      -17.5,
-      0.218,
-      islandZ,
-      9.4,
-      0.05,
-      101.1,
-      nearPlaza ? '#cdba9e' : '#93a775',
-    );
-    for (const [x, w] of [
-      [21.02, 19.3],
-      [-48.3, 20.3],
+    const islandLength = span - 15;
+    const islandZ = -(start + span / 2);
+    const nearPlaza = Math.abs(-islandZ - OBELISCO.distance) < 94;
+    for (const [left, right, grass] of [
+      [ROAD_LIMITS.min - 1, -63.5, false], [-48.5, -40.5, true],
+      [-23.5, -11.5, true], [11.5, 19.5, false], [32.5, ROAD_LIMITS.max + 1, false],
     ]) {
-      box(x, 0.11, islandZ, w, 0.28, 102.2, '#d5be9f');
-      box(x, 0.255, islandZ, w - 0.5, 0.04, 101.7, '#d9c6aa');
+      const x = (left + right) / 2;
+      box(x, 0.07, islandZ, right - left, 0.2, islandLength, '#c4c6bb');
+      box(x, 0.174, islandZ, right - left - 0.5, 0.024, islandLength - 0.6,
+        grass ? '#7fa444' : '#d9c7b2');
     }
-    for (const line of [-6.3, -2.1, 2.1, 6.3, -30.3]) {
-      for (let dz = 22; dz < BLOCK - 4; dz += 11) {
-        box(line, 0.003, near - dz, 0.14, 0.01, 4.6, '#e0dcca');
+    for (const line of [-56, -35, -29, -6.3, -2.1, 2.1, 6.3, 26]) {
+      for (let dz = 22; dz < span - 6; dz += 11)
+        box(line, 0.003, near - dz, 0.14, 0.01, 4.6, '#f3eedf');
+    }
+    for (const avenue of AVENUES) {
+      for (const side of [-1, 1]) {
+        const edge = avenue.x + side * (avenue.width / 2 - 0.3);
+        box(edge, 0.006, islandZ, 0.15, 0.01, islandLength, side < 0 ? '#f0bc43' : '#eeeae0');
       }
-    }
-    for (const x of [-11.45, -23.58, 10.87]) {
-      box(
-        x,
-        0.006,
-        islandZ,
-        0.15,
-        0.01,
-        101.7,
-        x === 10.87 ? '#e6dfcb' : '#e6b459',
-      );
-    }
-    for (const cross of [
-      near - 12.1,
-      crossing ? -crossing.distance : near + 0.85,
-    ]) {
-      for (let x = -37.2; x < 11.2; x += 1.12) {
-        if (x > -23 && x < -12) continue;
-        box(x, 0.008, cross, 0.54, 0.012, 2.8, '#e6ddc6');
-      }
+      for (let x = avenue.x - avenue.width / 2 + 0.6; x < avenue.x + avenue.width / 2; x += 1.12)
+        box(x, 0.008, -start + 5, 0.54, 0.012, 2.8, '#eeeade');
     }
     const palette = pick(FOLIAGE.slice(0, 3));
-    for (let i = 0; i < 5; i++) {
-      const z = near - 23 - i * 19;
-      if (Math.abs(-z - OBELISCO_DISTANCE) > 44) {
+    const treeCount = Math.max(1, Math.floor(islandLength / 20));
+    for (let i = 0; i < treeCount; i++) {
+      const z = -start - 9 - (i + 0.5) * islandLength / treeCount;
+      if (Math.abs(-z - OBELISCO.distance) > 63) {
         tree(-17.35 + rand() * 1.3, z, 0.96 + rand() * 0.27, palette);
       }
       if (i % 2 === 0 && clearOfStops(z - 2))
@@ -1104,27 +1060,27 @@ export function createWorld(scene) {
           0.79 + rand() * 0.3,
           block % 5 === 0 ? FOLIAGE[3] : palette,
         );
-      if (i % 2 === 1) tree(-40, z, 1 + rand() * 0.32, palette);
+      if (i % 2 === 1) tree(-45, z, 1 + rand() * 0.32, palette);
       if (i % 2 === 0) {
         if (clearOfStops(z + 3.1)) pedestrian(15.1 + rand(), z + 3.1);
-        pedestrian(-40.9 - rand(), z - 3.2);
+        pedestrian(-44.9 - rand(), z - 3.2);
       }
     }
-    for (const z of [near - 28, near - 81]) {
-      light(-13.4, z, -1);
-      if (clearOfStops(z - 7)) light(12.3, z - 7, 1);
+    for (const prop of ROAD_PROPS) {
+      if (prop.kind === 'lamp' && prop.distance >= start && prop.distance < start + span)
+        light(prop.x, -prop.distance, Math.sign(prop.x));
     }
-    streetSign(clearOfStops(near - 13.6) ? 11.84 : -12.75, near - 13.6);
+    streetSign(clearOfStops(near - 13.6) ? 16.1 : -15.8, near - 13.6);
     if (crossing) signals();
     if (block % 3 === 0) flag(-14.45, near - 20.7);
     for (const [index, stop] of STOPS.entries()) {
-      if (-stop.distance <= near && -stop.distance > near - BLOCK)
+      if (-stop.distance <= near && -stop.distance > near - span)
         shelter(stop, index);
     }
     if (block >= 0 && (block % 4 === 0 || nearPlaza)) raceBoards(near - 49);
-    if (DISTRICTS.has(block)) {
+    if (DISTRICTS.has(street?.name)) {
       const mat = signMaterial(
-        DISTRICTS.get(block).toUpperCase(),
+        DISTRICTS.get(street.name).toUpperCase(),
         '#315767',
         '#fff1ca',
       );
@@ -1135,14 +1091,20 @@ export function createWorld(scene) {
     }
 
     for (const side of [-1, 1]) {
-      const widths = [19, 16, 22, 18, 23];
-      let offset = 16;
-      for (let i = 0; i < widths.length; i++) {
-        const width = widths[i];
+      const count = Math.max(1, Math.round(islandLength / 21));
+      const width = islandLength / count;
+      let offset = 15.5;
+      for (let i = 0; i < count; i++) {
         const z = near - offset - width / 2;
-        const front = side === 1 ? 17.4 + rand() * 2 : -42.2 - rand() * 2;
+        const front = (side > 0 ? ROAD_LIMITS.max + 0.8 : ROAD_LIMITS.min - 0.8) + side * rand();
+        const diagonalDistance = side > 0 ? 1745 : 1843;
+        if (Math.abs(-z - diagonalDistance) < width / 2 + 8 ||
+            (side < 0 && street?.name === 'Tucumán')) {
+          offset += width;
+          continue;
+        }
         const style = Math.floor(rand() * 3);
-        const floors = 2 + Math.floor(rand() * 4);
+        const floors = 3 + Math.floor(rand() * (nearPlaza ? 8 : 5));
         building(
           side,
           front,
@@ -1166,8 +1128,65 @@ export function createWorld(scene) {
       }
     }
 
-    if (block === Math.floor(OBELISCO_DISTANCE / BLOCK)) {
-      const z = -OBELISCO_DISTANCE;
+    if (street?.name === 'Tucumán') {
+      // Teatro Colón occupies the Cerrito block between Tucumán and Viamonte.
+      const z = islandZ;
+      const front = -69.4;
+      box(front - 10, 10, z, 20, 20, 100, '#cfbd98');
+      shape('roof', front - 10, 22, z, 20, 5, 101, '#526b6c');
+      for (const dz of [-36, 0, 36]) {
+        box(front + 0.4, 10, z + dz, 1.6, 21, 19, '#e0cdae');
+        for (let i = -2; i <= 2; i++) {
+          const wz = z + dz + i * 3.2;
+          box(front + 1.24, 10.6, wz, 0.15, 8.6, 2.35, '#42535d');
+          shape('round', front + 1.8, 10.5, wz - 1.48, 0.59, 12.8, 0.59, '#f3dfba');
+        }
+        box(front + 0.8, 17.3, z + dz, 2.8, 0.8, 20, '#efdfc4');
+      }
+      sign(signMaterial('TEATRO COLÓN', '#25464d', '#ffedb5'), front + 1.3, 4.4, z, 19, 2, Math.PI / 2);
+    }
+    if (start <= OBELISCO.distance && start + span > OBELISCO.distance) {
+      const z = -OBELISCO.distance;
+      function ground(points, height, tint) {
+        const outline = new THREE.Shape(points.map(([x, distance]) => new THREE.Vector2(x, distance)));
+        const geometry = new THREE.ShapeGeometry(outline).rotateX(-Math.PI / 2);
+        const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: tint }));
+        mesh.position.y = height;
+        root.add(mesh);
+      }
+      // Open Diagonal Norte through both building lines and around the paved plaza.
+      for (const [i, points] of PLAZA_ROADS.entries())
+        ground(points, 0.23 + i * 0.001, ROAD);
+      ground(PLAZA, 0.29, '#dccbbc');
+      const plazaBed = (x, distance, w, d) => {
+        shape('round', x, 0.315, -distance, w, 0.05, d, '#f3e2c8');
+        shape('round', x, 0.35, -distance, w - 1.3, 0.04, d - 1.5, '#6caa46');
+      };
+      plazaBed(-19.4, 1759, 13, 30);
+      plazaBed(-21, 1819, 15, 32);
+      // Raised BA topiary on the southern approach.
+      const baCanvas = document.createElement('canvas');
+      baCanvas.width = 240;
+      baCanvas.height = 128;
+      const ba = baCanvas.getContext('2d');
+      ba.font = '1000 130px Arial, sans-serif';
+      ba.textAlign = 'center';
+      ba.fillStyle = '#264e28';
+      ba.fillText('BA', 120, 117);
+      ba.fillStyle = '#6ba748';
+      ba.fillText('BA', 116, 114);
+      const baMap = new THREE.CanvasTexture(baCanvas);
+      baMap.colorSpace = THREE.SRGBColorSpace;
+      sign(new THREE.MeshBasicMaterial({ map: baMap, alphaTest: 0.5 }), -19.4, 2.4, -1749, 8, 4.25);
+      for (const [x, distance, label, background] of [
+        [44, 1733, 'DIAGONAL NORTE', '#194c82'],
+        [-75, 1821, 'AV. CORRIENTES', '#b63139'],
+      ]) {
+        const panel = signMaterial(label, background, '#fff4c7');
+        for (const dx of [-5.7, 5.7]) box(x + dx, 9.6, -distance, 0.55, 19.2, 0.55, '#48535c');
+        box(x, 21, -distance, 17, 4.9, 0.85, '#343f4c');
+        sign(panel, x, 21, -distance + 0.44, 16.7, 4.6);
+      }
       const plazaSign = signMaterial(
         'Plaza de la República',
         '#415f49',
@@ -1179,7 +1198,7 @@ export function createWorld(scene) {
       sign(plazaSign, -17.35, 3.4, z + 17.9, 6.3, 1.1);
     }
 
-    if (block === Math.floor(TRACK_LENGTH / BLOCK)) {
+    if (start <= TRACK_LENGTH && start + span > TRACK_LENGTH) {
       const z = -TRACK_LENGTH;
       for (const side of [-1, 1]) {
         const x = side * 12.9;
@@ -1222,15 +1241,13 @@ export function createWorld(scene) {
   }
   function update(distance, elapsed = 0, race) {
     clouds.position.z = -distance;
-    // Compress distant views so the landmark remains visible above the avenue.
-    const remaining = OBELISCO_DISTANCE - distance;
-    const extra = Math.max(0, remaining - 150);
-    const apparent = extra ? 150 + extra / (1 + extra / 110) : remaining;
-    obelisco.position.z = -distance - apparent;
-    obelisco.visible = remaining > -85;
-    for (const { root, near } of chunks) {
+    obelisco.visible = Math.abs(OBELISCO.distance - distance) < 990;
+    const facing = Math.cos(race?.heading ?? 0);
+    const north = 130 + 470 * Math.max(0, facing);
+    const south = 130 + 470 * Math.max(0, -facing);
+    for (const { root, near, span } of chunks) {
       const ahead = -near - distance;
-      root.visible = ahead < 600 && ahead > -BLOCK - 75;
+      root.visible = ahead < north && ahead > -span - south;
     }
     for (const updateCrossing of intersections)
       updateCrossing(distance, elapsed);
@@ -1238,7 +1255,7 @@ export function createWorld(scene) {
       const ahead = stop.distance - distance;
       // The vehicle draws this same queue while its doors are open.
       const active = race?.stopIndex === index;
-      queue.visible = ahead > -35 && ahead < 160 && !(active && race.boarding);
+      queue.visible = Math.abs(ahead) < 160 && !(active && race.boarding);
       if (queue.visible) {
         const boarded =
           race?.serviceHistory?.[index]?.boarded ?? (active ? race.boarded : 0);

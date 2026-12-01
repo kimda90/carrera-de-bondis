@@ -10,7 +10,7 @@
     <title>Carrera de Bondis · Avenida 9 de Julio</title>
     <meta
       name="description"
-      content="Manejá un colectivo por la avenida 9 de Julio. Completá las cuatro paradas y llegá a Retiro antes de que se acabe el tiempo."
+      content="Manejá un colectivo por la avenida 9 de Julio. Sumá puntos con paradas a horario, pasajeros y maniobras al límite hasta Retiro."
     />
     <link rel="icon" href="/flag.svg" type="image/svg+xml" />
     <link rel="preload" as="image" href="/bondi-sunset.webp" />
@@ -61,14 +61,14 @@
           <div class="event-meta">
             <span class="event-ticket"
               ><span class="checks" aria-hidden="true"></span>Carrera 01</span
-            ><span class="meta-line"></span>Contrarreloj
+            ><span class="meta-line"></span>Arcade por puntos
           </div>
           <h1><span>AVENIDA</span> <strong>9 DE JULIO</strong></h1>
           <div class="location">
             <i data-icon="pin"></i> Buenos Aires, Argentina
           </div>
           <p class="mission">
-            Hacé las cuatro paradas y llegá a Retiro a tiempo.
+            Llegá a horario, encadená maniobras y sumá puntos hasta Retiro.
           </p>
           <button class="primary start" id="start">
             <i data-icon="play"></i><span id="start-label">Empezar carrera</span>
@@ -81,10 +81,14 @@
             <div class="hud-time">
               <small
                 ><i data-icon="timer"></i>
-                <span id="clock-label">Tiempo restante</span></small
-              ><b id="clock"></b>
+                <span id="clock-label">Para la parada</span></small
+              ><b id="clock"></b><span id="clock-window"></span>
             </div>
             <div class="race-tools">
+              <div class="score-box">
+                <small>Puntaje</small><b id="score">0</b>
+                <span id="combo" hidden></span>
+              </div>
               <button
                 id="horn"
                 class="hud-button"
@@ -121,8 +125,9 @@
           <div id="arcade-callout" class="arcade-callout" role="status"></div>
           <div class="race-bottom">
             <div class="distance-box">
-              <small>Recorrido</small
-              ><strong id="progress-text">0 / 4 paradas</strong>
+              <div class="map-caption"><strong>Línea 60</strong><span id="route-status"></span></div>
+              <canvas id="live-map" role="img" aria-label="Minimapa del recorrido y de tu colectivo"></canvas>
+              <strong id="progress-text">0 / 4 paradas</strong>
               <div class="track-bar"><i id="progress"></i></div>
               <span id="on-board"></span>
               <span id="condition"></span>
@@ -221,15 +226,15 @@
         </section>
         <section class="dash-card best-card" aria-labelledby="best-title">
           <div class="card-head">
-            <h2 id="best-title"><i data-icon="trophy"></i>Mejor marca</h2>
+            <h2 id="best-title"><i data-icon="trophy"></i>Mejor puntaje</h2>
           </div>
-          <div class="best-digits" id="best">--:--,--</div>
+          <div class="best-digits" id="best">—</div>
           <p id="best-info">Completá tu primer recorrido</p>
         </section>
       </div>
       <footer>
         <span class="footer-check" aria-hidden="true"></span
-        ><span>Buenos Aires <b>/</b> Argentina</span><i class="footer-line"></i
+        ><a href="/licencias.txt">Mapa de Buenos Aires Data y licencias</a><i class="footer-line"></i
         ><span class="edition"
           ><kbd>H</kbd> Bocina <b>/</b> <kbd>Esc</kbd> Pausa</span
         >

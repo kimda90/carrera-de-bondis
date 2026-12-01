@@ -238,3 +238,14 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Cartografía del circuito
+
+Fuente: Gobierno de la Ciudad Autónoma de Buenos Aires, Buenos Aires Data,
+Jefatura de Gabinete de Ministros. Calles, recurso Callejero (GeoJson).
+https://data.buenosaires.gob.ar/dataset/calles
+Licencia Creative Commons Atribución 2.5 Argentina (CC BY 2.5 AR).
+https://creativecommons.org/licenses/by/2.5/ar/
+
+Adaptación para el juego: selección de calles, compresión de distancias y
+simplificación de la geometría. El circuito y sus paradas son una recreación.

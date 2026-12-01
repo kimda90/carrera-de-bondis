@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createBus, createCarFleet, poseBus } from './vehicles.js';
 import { STOPS } from './race.js';
 import { createWorld } from './world.js';
+import { ROAD_LIMITS } from './map.js';
 
 export function createView(container, race) {
   const renderer = new THREE.WebGLRenderer({
@@ -81,21 +82,15 @@ export function createView(container, race) {
         model = rivalTemplate.clone();
         rivals.set(id, model);
         scene.add(model);
-        model.position.set(state.x, 0, -state.distance);
-        model.rotation.y = state.heading;
       }
-      const gap = state.distance - distance;
-      model.visible = gap > -20 && gap < 350;
-      const snap = !dt || Math.abs(model.position.z + state.distance) > 12;
-      const blend = snap ? 1 : 1 - Math.exp(-dt * 16);
-      model.position.x += (state.x - model.position.x) * blend;
-      model.position.z += (-state.distance - model.position.z) * blend;
-      const turn = state.heading - model.rotation.y;
-      model.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * blend;
+      const gap = Math.abs(state.distance - distance);
+      model.visible = gap < 350;
+      model.position.set(state.x, 0, -state.distance);
+      model.rotation.y = state.heading;
     });
     buses.forEach(({ state, model }) => {
-      const gap = state.distance - distance;
-      model.visible = gap > -15 && gap < 350;
+      const gap = Math.abs(state.distance - distance);
+      model.visible = gap < 350;
       if (model.visible) {
         model.position.set(state.x, 0, -state.distance);
         model.rotation.y = state.heading;
@@ -105,7 +100,7 @@ export function createView(container, race) {
         state,
         STOPS[state.stopIndex],
         elapsed,
-        gap > -20 && gap < 105,
+        gap < 105,
       );
     });
 
@@ -113,34 +108,26 @@ export function createView(container, race) {
     const blend = snap ? 1 : 1 - Math.exp(-dt * 6);
     const lerp = THREE.MathUtils.lerp;
     followX = lerp(followX, x, blend);
-    followHeading = lerp(
-      followHeading,
-      heading,
-      snap ? 1 : 1 - Math.exp(-dt * 3.8),
-    );
-    const yaw = THREE.MathUtils.clamp(followHeading * 0.67, -0.55, 0.55);
-    const shoulder = 2.65 - 1.5 * Math.min(speed / 70, 1);
-    const chaseX = THREE.MathUtils.clamp(
-      followX + shoulder + Math.sin(yaw) * trailingDistance,
-      -11.7,
-      11.7,
-    );
-    const chaseLookX = followX - shoulder * 1.45 - Math.sin(yaw) * 13;
+    const turn = heading - followHeading;
+    followHeading += Math.atan2(Math.sin(turn), Math.cos(turn)) * (snap ? 1 : 1 - Math.exp(-dt * 5));
+    const sin = Math.sin(followHeading);
+    const cos = Math.cos(followHeading);
+    const shoulder = 2.25 - 1.4 * Math.min(speed / 70, 1);
     const nearStop =
       stop && Math.abs(distance - stop.distance) < 21 && x > 7 && speed < 20;
     const focus = race.boarding ? 1 : nearStop ? 0.28 * (1 - speed / 20) : 0;
     stopView = lerp(stopView, focus, snap ? 1 : 1 - Math.exp(-dt * 4));
     // Keep the road ahead in view while passengers use the right entrance.
-    const stopShoulder = Math.min(12.1, followX + 4.05);
+    const offset = lerp(shoulder, 4.05, stopView);
     camera.position.set(
-      lerp(chaseX, stopShoulder, stopView),
+      THREE.MathUtils.clamp(followX + offset * cos + trailingDistance * sin, ROAD_LIMITS.min, ROAD_LIMITS.max),
       4.95 - stopView * 0.32,
-      -distance + trailingDistance * Math.cos(yaw),
+      -distance + trailingDistance * cos - offset * sin,
     );
     camera.lookAt(
-      chaseLookX + stopView * 0.7,
+      followX - 14 * sin,
       1.2,
-      -distance - 14 * Math.cos(yaw),
+      -distance - 14 * cos,
     );
     const rush = reducedMotion.matches
       ? 0

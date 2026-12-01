@@ -1,21 +1,21 @@
 # Carrera de Bondis
 
-Manejá el colectivo de la línea 60 por la avenida 9 de Julio, desde Constitución hasta Retiro. El recorrido tiene 3 km, cuatro paradas y siete cruces con semáforo. De los 85 vehículos de tránsito, 14 circulan por calles transversales. En la avenida, los autos aparecen en grupos. Entre los vehículos hay ambulancias, patrulleros y autobombas. Otros cuatro colectivos también cubren las paradas.
+Manejá el colectivo de la línea 60 desde Constitución hasta Retiro. El recorrido arcade tiene 3 km y cuatro paradas. La avenida, sus calles laterales y la Diagonal Norte siguen el trazado del [Callejero de Buenos Aires](https://data.buenosaires.gob.ar/dataset/calles), con distancias adaptadas al juego.
 
 ## Cómo jugar
 
 1. Elegí **Empezar carrera** o presioná **Enter**.
-2. Acelerá con **W** y doblá con **A** y **D**. Un toque corto sirve para corregir el rumbo.
-3. Frená antes de la línea blanca si el semáforo está en rojo. Cedé el paso a los peatones y esperá el verde.
-4. En cada parada, frená con **S** dentro de la zona amarilla, junto al cordón derecho. Los pasajeros bajan y suben de a uno.
-5. Acelerá cuando quieras salir. Si quedan personas por subir o bajar, perdés dos segundos por cada una. Completá el servicio para sumar tiempo.
-6. Anticipá la frenada cuando lleves más pasajeros. Cada persona a bordo suma 75 kg y aumenta la distancia que necesita el colectivo para detenerse.
+2. Acelerá con **W**, doblá con **A** y **D**, y frená con **S**. Mantené ambos pedales apretados para dar marcha atrás.
+3. Seguí la línea amarilla del minimapa. La flecha blanca marca tu posición. Podés circular por las calles laterales, las veredas y la plaza. Cada salida del recorrido cuesta puntos.
+4. Tenés 20 segundos para llegar a cada parada. Frená dentro de la zona amarilla cuando el reloj se acerque a cero. Tenés un margen de tres segundos antes o después del horario. Llegar temprano, llegar tarde y saltear una parada cuestan puntos.
+5. Dejá bajar y subir a los pasajeros. Podés salir antes. Cada persona que quede pendiente reduce el puntaje.
+6. Llegá a Retiro para cerrar la carrera. Podés terminar aunque hayas perdido puntos o salteado paradas.
 
-También podés manejar con las flechas. Tocá bocina con **H** y pausá la carrera con **Esc**. En el celular podés usar los controles de la pantalla. El juego guarda tu mejor marca en el navegador.
+Sumá puntos con los pasajeros, las paradas completas y las llegadas a horario. Pasar cerca de un vehículo, un peatón o un poste también suma. Encadená acciones con menos de seis segundos entre ellas para multiplicar los puntos hasta por ocho. Los choques, las infracciones y los desvíos cortan el combo.
 
-Todos los vehículos pueden chocar entre sí. A igual velocidad, una autobomba empuja más que un auto. Los pasajeros también cambian el peso de los otros colectivos.
+Los vehículos cambian de carril y velocidad. Los pasajeros agregan peso al colectivo. Con más gente a bordo, empezá a frenar antes.
 
-Los choques descuentan tiempo según la intensidad del impacto. Cruzar en rojo o sin respetar la prioridad peatonal cuesta cuatro segundos. Si completás una parada después de un tramo sin choques ni infracciones, ganás cuatro segundos adicionales. La marca final suma las penalizaciones al tiempo de recorrido y descuenta los bonos por buen manejo.
+También podés manejar con las flechas. Tocá bocina con **H** y pausá con **Esc**. En pantallas táctiles, usá las flechas y los pedales. El navegador guarda tu mejor puntaje.
 
 ## Cómo correr con amigos
 
@@ -23,7 +23,7 @@ Los choques descuentan tiempo según la intensidad del impacto. Cruzar en rojo o
 2. Tus amigos ingresan el código y eligen **Entrar**. Pueden correr entre dos y ocho personas.
 3. Cuando todos hayan cargado el recorrido, elegí **Largar juntos**. La cuenta regresiva aparece en todas las pantallas.
 
-Todos ven el mismo tránsito y los colectivos pueden chocar entre sí. Cada jugador atiende sus paradas y tiene su propio tiempo restante. Al llegar a Retiro, gana quien tenga la mejor marca después de aplicar las penalizaciones y los bonos.
+Todos ven el mismo tránsito y los colectivos pueden chocar entre sí. Cada jugador tiene su puntaje y su reloj de parada. Entre quienes llegan a Retiro, gana el mayor puntaje. En caso de empate, gana quien haya llegado antes.
 
 El anfitrión mantiene la pestaña abierta durante la carrera. Si un invitado sale, los demás pueden seguir. Cuando termina la ronda, el anfitrión puede volver a la sala y dar una nueva largada.
 

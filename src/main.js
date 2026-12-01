@@ -1,9 +1,10 @@
 import './style.css';
-import { Race, STOPS, TRACK_LENGTH } from './race.js';
+import { ON_TIME_WINDOW, Race, STOPS, TRACK_LENGTH } from './race.js';
 import { CROSSINGS, getSignal } from './transit.js';
+import { drawRouteMap } from './minimap.js';
 import { createAudio } from './audio.js';
 import { createMultiplayer } from './multiplayer.js';
-import { makeFrame, applyFrame, rankPlayers } from './group-frame.js';
+import { makeFrame, createFramePlayback, rankPlayers } from './group-frame.js';
 
 const icons = {
   horn: '<path d="M3 12h4l9-6v12l-9-4H3zM8 15l2 5h3l-2-4m8-7 2-2m-2 6h3"/>',
@@ -47,7 +48,7 @@ const multiplayer = createMultiplayer({
   lobby: refreshLobby,
   start: beginGroup,
   frame(frame) {
-    if (round && !multiplayer.isHost && applyFrame(race, frame, multiplayer.id))
+    if (round?.playback?.receive(frame, multiplayer.inputRoundTrip))
       showGroupFrame(frame);
   },
   input(id, keys) {
@@ -95,10 +96,11 @@ const state = {
   launchUntil: 0,
 };
 let view, best, muted, returnFocus;
-const formatKg = new Intl.NumberFormat('es-AR');
-const bestKey = 'transito:marca';
+const number = new Intl.NumberFormat('es-AR');
+const bestKey = 'arcade:puntaje';
 try {
-  best = Number(localStorage.getItem(`bondi-rush:${bestKey}`));
+  const stored = localStorage.getItem(`bondi-rush:${bestKey}`);
+  if (stored !== null && stored.trim()) best = Number(stored);
   muted = localStorage.getItem('bondi-rush:mute') === '1';
 } catch {}
 function save(key, value) {
@@ -111,8 +113,8 @@ function timeLabel(seconds) {
   return `${String(Math.floor(c / 6000)).padStart(2, '0')}:${String(Math.floor(c / 100) % 60).padStart(2, '0')},${String(c % 100).padStart(2, '0')}`;
 }
 function showBest() {
-  if (Number.isFinite(best) && best > 0) {
-    $('best').textContent = timeLabel(best);
+  if (Number.isFinite(best)) {
+    $('best').textContent = `${number.format(best)} pts`;
     $('best-info').textContent = 'Avenida 9 de Julio';
   }
 }
@@ -131,97 +133,6 @@ function showFull() {
   $('full').title = label;
   $('full').setAttribute('aria-label', label);
   $('full').hidden = !document.fullscreenEnabled;
-}
-function drawMap(progress = 0) {
-  const el = $('map'),
-    ctx = el.getContext('2d');
-  if (!ctx) return;
-  const w = el.clientWidth,
-    h = el.clientHeight,
-    ratio = Math.min(2, window.devicePixelRatio || 1);
-  if (!w || !h) return;
-  if (
-    el.width !== Math.round(w * ratio) ||
-    el.height !== Math.round(h * ratio)
-  ) {
-    el.width = Math.round(w * ratio);
-    el.height = Math.round(h * ratio);
-  }
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.fillStyle = '#28302a';
-  ctx.fillRect(0, 0, w, h);
-  ctx.save();
-  ctx.translate(w * 0.46, h * 0.5);
-  ctx.rotate(-0.35);
-  for (let x = -w; x < w; x += 18)
-    for (let y = -w; y < w; y += 15) {
-      ctx.fillStyle = (x + y) % 3 === 0 ? '#3c443b' : '#353e35';
-      ctx.fillRect(x + 2, y + 2, 14, 11);
-    }
-  ctx.strokeStyle = '#515b48';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(-w * 0.7, 18);
-  ctx.lineTo(w * 0.7, -20);
-  ctx.stroke();
-  ctx.restore();
-  const points = [
-    [0.09, 0.77],
-    [0.25, 0.67],
-    [0.41, 0.57],
-    [0.57, 0.47],
-    [0.73, 0.37],
-    [0.89, 0.27],
-  ].map(([x, y]) => [w * x, h * y]);
-  ctx.beginPath();
-  points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = '#1b251e';
-  ctx.stroke();
-  ctx.lineWidth = 2.4;
-  ctx.strokeStyle = '#edc842';
-  ctx.stroke();
-  for (const stop of STOPS) {
-    const t = stop.distance / TRACK_LENGTH;
-    ctx.fillStyle = '#d8ad39';
-    ctx.strokeStyle = '#28302a';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.arc(w * (0.09 + 0.8 * t), h * (0.77 - 0.5 * t), 2.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-  const [sx, sy] = points[0];
-  ctx.beginPath();
-  ctx.arc(sx, sy, 3.6, 0, Math.PI * 2);
-  ctx.fillStyle = '#252d23';
-  ctx.fill();
-  ctx.strokeStyle = '#e5c84e';
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-  const [ex, ey] = points.at(-1);
-  ctx.fillStyle = '#f6f2d6';
-  ctx.fillRect(ex, ey - 9, 1.3, 10);
-  for (let i = 0; i < 6; i++)
-    for (let j = 0; j < 3; j++) {
-      ctx.fillStyle = (i + j) % 2 ? '#33382c' : '#f4edce';
-      ctx.fillRect(ex + 1 + i * 1.6, ey - 9 + j * 1.7, 1.65, 1.75);
-    }
-  if (progress > 0) {
-    const p = Math.min(4.999, progress * 5),
-      i = Math.floor(p),
-      f = p - i;
-    ctx.beginPath();
-    ctx.arc(
-      points[i][0] * (1 - f) + points[i + 1][0] * f,
-      points[i][1] * (1 - f) + points[i + 1][1] * f,
-      3,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fillStyle = '#fff6a8';
-    ctx.fill();
-  }
 }
 function refreshLobby() {
   const count = multiplayer.members.length;
@@ -290,8 +201,14 @@ function beginGroup(ids) {
   cancelAnimationFrame(state.frame);
   race.peers.clear();
   round = { inputs: new Map(), countdown: 3, timer: null, complete: false };
-  if (multiplayer.isHost) race.startGroup(ids);
-  else race.reset();
+  if (multiplayer.isHost) {
+    race.startGroup(ids);
+    for (const [id, driver] of race.drivers)
+      if (id !== multiplayer.id) race.peers.set(id, driver);
+  } else {
+    race.reset();
+    round.playback = createFramePlayback(race, multiplayer.id);
+  }
   state.countdown = 3;
   state.previousHit = state.calloutUntil = 0;
   state.launchUntil = 0.8;
@@ -306,9 +223,8 @@ function beginGroup(ids) {
   if (multiplayer.isHost) {
     let previous = performance.now(),
       sent = -Infinity;
-    const advance = () => {
-      const now = performance.now();
-      const dt = Math.min((now - previous) / 1000, 0.25);
+    round.advance = (now) => {
+      const dt = Math.max(0, Math.min((now - previous) / 1000, 0.25));
       previous = now;
       if (round.countdown > 0)
         round.countdown = Math.max(0, round.countdown - dt);
@@ -316,18 +232,18 @@ function beginGroup(ids) {
         round.inputs.set(multiplayer.id, readInput());
         race.stepGroup(dt, round.inputs);
       }
-      if (now - sent < (round.complete ? 500 : 72)) return;
+      if (now - sent < (round.complete ? 500 : 50)) return;
       sent = now;
       const frame = makeFrame(race, round.countdown);
       multiplayer.broadcastFrame(frame);
-      race.peers.clear();
       for (const p of frame.players)
-        if (p.id !== multiplayer.id && !p.finished && !p.failed)
-          race.peers.set(p.id, p);
+        if (p.finished || p.failed) race.peers.delete(p.id);
       showGroupFrame(frame);
     };
-    round.timer = setInterval(advance, 1000 / 30);
-    advance();
+    round.timer = setInterval(() => {
+      if (document.hidden) round.advance(performance.now());
+    }, 50);
+    round.advance(previous);
   }
   groupFeedback = feedbackState();
   schedule();
@@ -357,10 +273,11 @@ function groupResults(players) {
   if (state.modal !== 'results') {
     clearInputs();
     audio.engine(0, false);
+    if (race.finished) saveRecord(race.score);
     setMode('finished');
     modal(
       'results',
-      race.finished ? 'Llegaste a Retiro' : 'Tiempo agotado',
+      race.finished ? 'Llegaste a Retiro' : 'Carrera terminada',
       '<p id="group-result-status"></p><ol id="group-results"></ol>',
       [
         [
@@ -378,14 +295,10 @@ function groupResults(players) {
     : 'La carrera sigue. Posiciones en vivo';
   const rows = players.map((p) => {
     const driver = `Colectivo ${p.slot + 1}${p.id === multiplayer.id ? ' (vos)' : ''}`;
-    const mark = p.finished
-      ? timeLabel(p.result)
-      : p.disconnected || p.failed === 'left'
-        ? 'Se retiró'
-        : p.failed
-          ? 'Tiempo agotado'
-          : `${Math.round(p.distance)} m`;
-    return `${driver} · ${mark}`;
+    let mark = `${Math.round(p.distance)} m`;
+    if (p.finished) mark = timeLabel(p.elapsed);
+    else if (p.disconnected || p.failed === 'left') mark = 'Se retiró';
+    return `${driver} · ${number.format(p.score)} pts · ${mark}`;
   });
   const list = $('group-results');
   if (list.textContent !== rows.join(''))
@@ -439,7 +352,7 @@ function modal(type, title, content, actions) {
   if (!state.modal) returnFocus = document.activeElement;
   state.modal = type;
   $('dialog').innerHTML =
-    `<div class="dialog-kicker"><span class="checks"></span>Contrarreloj</div><h2 id="dialog-title">${title}</h2>${content}<div class="modal-actions"></div>`;
+    `<div class="dialog-kicker"><span class="checks"></span>Línea 60</div><h2 id="dialog-title">${title}</h2>${content}<div class="modal-actions"></div>`;
   actions.forEach(([label, fn], i) => {
     const b = document.createElement('button');
     b.textContent = label;
@@ -454,95 +367,67 @@ function modal(type, title, content, actions) {
   $('overlay').hidden = false;
   $('dialog').querySelector('button').focus({ preventScroll: true });
 }
-function showDirection(stop) {
-  // Point toward a gap if a slower car blocks the next stretch of road.
-  const ahead = race.traffic.filter(
-    (car) =>
-      car.distance > race.distance + 1 && car.distance < race.distance + 42,
-  );
-  const obstacle = ahead.find((car) => Math.abs(car.x - race.x) < 2.6);
-  let angle = 0;
-  if (obstacle) {
-    const options = [obstacle.x - 4.2, obstacle.x + 4.2].filter(
-      (x) =>
-        Math.abs(x) <= 10 && !ahead.some((car) => Math.abs(car.x - x) < 2.6),
-    );
-    options.sort((a, b) => Math.abs(a - race.x) - Math.abs(b - race.x));
-    if (options.length) angle = options[0] < race.x ? -36 : 36;
-  }
-  if (stop && stop.distance - race.distance < 140) {
-    angle = race.x < 7.5 ? 42 : 0;
-  }
-  $('nav-arrow').hidden = race.boarding;
-  $('nav-arrow').style.setProperty('--turn', `${angle}deg`);
-}
 function updateHud() {
   const stop = STOPS[race.stopIndex];
-  const remaining = stop
-    ? stop.distance - race.distance
-    : TRACK_LENGTH - race.distance;
-  const inBay = Math.abs(remaining) <= 13 && race.x >= 7.5;
-  const seconds = Math.max(0, Math.ceil(race.timeLeft));
-  showDirection(stop);
+  const remaining = (stop?.distance ?? TRACK_LENGTH) - race.distance;
+  const targetX = stop && remaining < 140 ? stop.x : 0;
+  const angle = Math.atan2(targetX - race.x, Math.min(55, remaining)) + race.heading;
+  $('nav-arrow').hidden = race.boarding;
+  $('nav-arrow').style.setProperty('--turn', `${angle}rad`);
+
   const front = race.nose;
   const crossing = CROSSINGS.find(({ stopLine }) => stopLine >= front - 0.1);
-  const showSignal =
-    crossing && crossing.stopLine - front < 145 && !race.boarding;
+  const showSignal = crossing && crossing.stopLine - front < 100 &&
+    Math.cos(race.heading) > 0 && !race.boarding && !race.offRoute;
   $('signal-guide').hidden = !showSignal;
   if (showSignal) {
-    const { phase, pedestrians } = getSignal(
-      crossing,
-      race.groupElapsed ?? race.elapsed,
-    );
-    $('nav-arrow').hidden = true;
+    const { phase, pedestrians } = getSignal(crossing, race.groupElapsed ?? race.elapsed);
     $('signal-guide').dataset.phase = phase;
-    const gap = Math.max(0, Math.round(crossing.stopLine - front));
-    $('signal-distance').textContent = `Semáforo · ${gap} m`;
-    $('signal-action').textContent =
-      phase === 'red'
-        ? pedestrians
-          ? 'Rojo · paso peatonal'
-          : 'Rojo · esperá'
-        : phase === 'yellow'
-          ? 'Amarillo · precaución'
-          : 'Verde · avanzá';
+    $('signal-distance').textContent = `Semáforo · ${Math.max(0, Math.round(crossing.stopLine - front))} m`;
+    $('signal-action').textContent = phase === 'red'
+      ? pedestrians ? 'Rojo · peatones' : 'Rojo · esperá'
+      : phase === 'yellow' ? 'Amarillo' : 'Verde';
   }
-  $('clock').textContent = `${seconds} s`;
-  $('clock-label').textContent = race.waitingForSignal
-    ? 'Reloj en pausa'
-    : 'Tiempo restante';
-  $('clock').parentElement.classList.toggle('urgent', seconds <= 10);
+
+  const late = race.timeLeft < -ON_TIME_WINDOW;
+  const onTime = Math.abs(race.timeLeft) <= ON_TIME_WINDOW;
+  let clockLabel = 'Para la parada';
+  if (!stop) clockLabel = 'Llegada';
+  else if (race.boarding) clockLabel = 'Al llegar';
+  else if (race.timeLeft < 0) clockLabel = 'Demora';
+  $('clock-label').textContent = clockLabel;
+  $('clock').textContent = !stop ? 'RETIRO' : `${Math.ceil(Math.abs(race.timeLeft))} s`;
+  let timing = `Margen ±${ON_TIME_WINDOW} s`;
+  if (!stop) timing = 'Fin del recorrido';
+  else if (onTime) timing = '¡A horario!';
+  else if (late) timing = 'Llegada tarde';
+  else if (race.boarding) timing = 'Llegada anticipada';
+  $('clock-window').textContent = timing;
+  $('clock').parentElement.classList.toggle('urgent', Boolean(stop && late));
+  $('clock').parentElement.classList.toggle('on-time', Boolean(stop && onTime));
+  $('score').textContent = number.format(race.score);
+  $('combo').hidden = race.combo < 2;
+  $('combo').textContent = `Combo ×${race.combo}`;
   $('speed').textContent = Math.round(race.speed);
-  $('progress-text').textContent = `${race.served} / ${STOPS.length} completas`;
-  $('on-board').textContent =
-    `${race.passengers} a bordo · ${formatKg.format(race.massKg)} kg`;
-  $('condition').textContent =
-    `Daños ${Math.round(race.damage)} % · Infracciones ${race.violations}`;
-  $('progress').style.width = `${(race.distance / TRACK_LENGTH) * 100}%`;
+  $('progress-text').textContent = `${race.served} / ${STOPS.length} paradas`;
+  $('on-board').textContent = `${race.passengers} a bordo`;
+  $('condition').textContent = `Daños ${Math.round(race.damage)} % · Faltas ${race.violations}`;
+  $('progress').style.width = `${Math.max(0, Math.min(100, (race.distance / TRACK_LENGTH) * 100))}%`;
   $('impact').style.opacity = String(race.recentHit);
-  $('stop-name').textContent = stop
-    ? `${stop.name} · ${Math.max(0, Math.round(remaining))} m`
-    : `Retiro · ${Math.max(0, Math.round(remaining))} m`;
-  $('stop-label').textContent = race.boarding
-    ? 'Puertas abiertas'
-    : stop
-      ? 'Próxima parada'
-      : 'Llegada';
+  $('route-status').textContent = race.offRoute ? 'Desvío' : 'En ruta';
+  $('route-status').classList.toggle('off-route', race.offRoute);
+  drawRouteMap($('live-map'), race);
+  $('stop-name').textContent = `${stop?.name ?? 'Retiro'} · ${Math.abs(Math.round(remaining))} m`;
+  $('stop-label').textContent = race.boarding ? 'Puertas abiertas' : stop ? 'Próxima parada' : 'Terminal';
   $('stop-guide').dataset.phase = race.boarding ? 'boarding' : 'approach';
   $('dwell-bar').hidden = !race.boarding;
-  if (race.boarding) {
+  if (race.boarding && stop) {
     $('dwell-bar').firstElementChild.style.width = `${race.dwell * 100}%`;
-    const toExit = race.alightTarget - race.alighted;
-    const toBoard = stop.board - race.boarded;
-    $('stop-order').textContent =
-      `Por bajar: ${toExit} · Por subir: ${toBoard}`;
-  } else if (!stop) $('stop-order').textContent = 'Seguí hasta Retiro.';
-  else if (inBay) $('stop-order').textContent = 'Frená hasta detenerte.';
-  else if (remaining < 95)
-    $('stop-order').textContent = 'Frená en la zona amarilla.';
-  else if (remaining < 200)
-    $('stop-order').textContent = 'Acercate al cordón derecho.';
-  else $('stop-order').textContent = 'Pará a la derecha para ganar tiempo.';
+    $('stop-order').textContent = `Por bajar: ${race.alightTarget - race.alighted} · Por subir: ${stop.board - race.boarded}`;
+  } else if (!stop) $('stop-order').textContent = 'Cruzá la meta.';
+  else if (race.inStopBay) $('stop-order').textContent = 'Detenete para abrir las puertas.';
+  else if (remaining < 120) $('stop-order').textContent = 'Frená en la zona amarilla.';
+  else $('stop-order').textContent = 'Pará junto al cordón derecho.';
 }
 function shout(message, negative = false) {
   $('arcade-callout').textContent = message;
@@ -560,63 +445,29 @@ function readInput() {
   return input;
 }
 function feedbackState() {
-  return [
-    race.lastService,
-    race.lastDamage,
-    race.lastViolation,
-    race.boarding,
-    Math.ceil(race.timeLeft),
-  ];
+  return [race.lastScore, race.boarding, Math.ceil(race.timeLeft)];
 }
 let groupFeedback;
-function drivingFeedback([
-  previousService,
-  previousDamage,
-  previousViolation,
-  wasBoarding,
-  timeBefore,
-]) {
-  const messages = [];
-  let penalty = false;
-  if (race.lastService && race.lastService !== previousService) {
-    const service = race.lastService;
-    if (service.complete) {
-      audio.beep(true);
-      messages.push(`+${service.bonus} s · Parada completa`);
-      if (service.cleanBonus)
-        messages.push(`+${service.cleanBonus} s · Buen manejo`);
-    } else {
-      penalty = true;
-      messages.push(
-        `−${service.penalty} s · Servicio incompleto (${service.waiting} ${service.waiting === 1 ? 'pendiente' : 'pendientes'})`,
-      );
-    }
-  } else if (race.boarding && !wasBoarding) {
-    audio.doors();
-  } else if (
-    Math.ceil(race.timeLeft) < timeBefore &&
-    race.timeLeft <= 10 &&
-    race.timeLeft > 0
-  ) {
-    audio.beep();
+let nextHudUpdate = 0;
+function drivingFeedback([previousScore, wasBoarding, timeBefore]) {
+  const event = race.lastScore;
+  if (event && event !== previousScore) {
+    shout(`${event.label} · ${event.points > 0 ? '+' : ''}${number.format(event.points)} pts`, event.points < 0);
   }
-  if (race.lastDamage && race.lastDamage !== previousDamage) {
-    penalty = true;
-    messages.push(`−${race.lastDamage.penalty} s · Choque`);
-  }
-  if (race.lastViolation && race.lastViolation !== previousViolation) {
-    penalty = true;
-    messages.push(
-      `−${race.lastViolation.penalty} s · ${race.lastViolation.reason === 'red' ? 'Cruce en rojo' : 'Prioridad peatonal'}`,
-    );
-  }
-  if (messages.length) shout(messages.join('\n'), penalty);
+  if (race.boarding && !wasBoarding) audio.doors();
+  if (wasBoarding && !race.boarding) audio.beep(true);
+  if (STOPS[race.stopIndex] && Math.ceil(race.timeLeft) < timeBefore &&
+      race.timeLeft <= ON_TIME_WINDOW && race.timeLeft > 0) audio.beep();
   if (race.elapsed >= state.calloutUntil) $('arcade-callout').textContent = '';
   audio.engine(race.speed, true);
   if (race.recentHit > state.previousHit + 0.1) audio.hit();
   state.previousHit = race.recentHit;
   if (race.elapsed > state.launchUntil) $('countdown').textContent = '';
-  updateHud();
+  const now = performance.now();
+  if (now >= nextHudUpdate) {
+    nextHudUpdate = now + 65;
+    updateHud();
+  }
 }
 function schedule() {
   cancelAnimationFrame(state.frame);
@@ -627,8 +478,14 @@ function tick(now) {
   const dt = Math.min((now - state.last) / 1000, 0.25);
   state.last = now;
   if (round) {
+    if (multiplayer.isHost) {
+      round.advance(now);
+    } else {
+      const input = readInput();
+      if (state.mode === 'driving') multiplayer.sendInput(input);
+      round.playback.advance(dt, input);
+    }
     if (state.mode === 'driving') {
-      if (!multiplayer.isHost) multiplayer.sendInput(readInput());
       drivingFeedback(groupFeedback);
       groupFeedback = feedbackState();
     }
@@ -652,11 +509,6 @@ function tick(now) {
     const previous = feedbackState();
     race.step(dt, readInput());
     drivingFeedback(previous);
-    if (race.failed) {
-      view.draw(dt);
-      failRace();
-      return;
-    }
     if (race.finished) {
       view.draw(dt);
       finish();
@@ -666,7 +518,7 @@ function tick(now) {
   view.draw(dt);
   state.frame = requestAnimationFrame(tick);
 }
-async function startRace(fromCheckpoint = false) {
+async function startRace() {
   if (state.mode === 'loading') return;
   if (roomCode) {
     multiplayer.startRace();
@@ -676,13 +528,10 @@ async function startRace(fromCheckpoint = false) {
   clearInputs();
   audio.unlock();
   cancelAnimationFrame(state.frame);
-  if (fromCheckpoint === true) race.retry();
-  else race.reset();
+  race.reset();
   $('arcade-callout').textContent = '';
   state.calloutUntil = 0;
   state.previousHit = 0;
-  updateHud();
-  drawMap();
   setMode('loading');
   $('countdown').textContent = 'Arrancando…';
   $('pause').disabled = true;
@@ -692,6 +541,7 @@ async function startRace(fromCheckpoint = false) {
     view.draw(0);
     state.countdown = 3;
     setMode('countdown');
+    updateHud();
     $('pause').disabled = false;
     $('pause').focus({ preventScroll: true });
     $('countdown').textContent = '3';
@@ -717,7 +567,7 @@ function backToGrid() {
   cancelAnimationFrame(state.frame);
   setMode('grid');
   $('countdown').textContent = '';
-  drawMap();
+  drawRouteMap($('map'));
   $('start').focus({ preventScroll: true });
 }
 function pauseRace() {
@@ -758,45 +608,32 @@ function resumeRace() {
   $('pause').focus({ preventScroll: true });
   schedule();
 }
-function failRace() {
-  clearInputs();
-  setMode('failed');
-  $('countdown').textContent = '';
-  $('arcade-callout').textContent = '';
-  modal(
-    'failed',
-    'Tiempo agotado',
-    `<p>Completaste ${race.served} de ${STOPS.length} paradas. Cada servicio completo te da más tiempo.</p>`,
-    [
-      [
-        race.stopIndex ? 'Volver a la última parada' : 'Reiniciar carrera',
-        () => startRace(true),
-      ],
-      ['Volver al inicio', backToGrid],
-    ],
-  );
+function saveRecord(score) {
+  if (Number.isFinite(best) && score <= best) return false;
+  best = score;
+  save(bestKey, String(best));
+  showBest();
+  return true;
 }
 function finish() {
   clearInputs();
   setMode('finished');
-  const result = Math.max(
-    0,
-    race.elapsed + race.penaltySeconds - race.cleanBonusSeconds,
-  );
-  const record = !(best > 0) || result < best;
-  if (record) {
-    best = result;
-    save(bestKey, String(best));
-    showBest();
-  }
+  const record = saveRecord(race.score);
   audio.beep(true);
   modal(
     'finish',
     'Llegaste a Retiro',
-    `<p><strong>Marca final · ${timeLabel(result)}</strong></p>
-     <p>Recorrido en ${timeLabel(race.elapsed)}. Penalizaciones: +${race.penaltySeconds} s. Buen manejo: −${race.cleanBonusSeconds} s.</p>
-     <p>Paradas completas: ${race.served} de ${STOPS.length}. Daños: ${Math.round(race.damage)} %.</p>
-     <p>${record ? 'Nueva marca personal.' : `Tu mejor marca es ${timeLabel(best)}.`}</p>`,
+    `<p class="result-score">${number.format(race.score)} pts</p>
+     <p>${record ? 'Nuevo mejor puntaje.' : `Tu mejor puntaje es ${number.format(best)} pts.`}</p>
+     <dl class="run-stats">
+       <div><dt>Paradas completas</dt><dd>${race.served} / ${STOPS.length}</dd></div>
+       <div><dt>Llegadas a horario</dt><dd>${race.serviceHistory.filter((stop) => stop.timing === 'on-time').length}</dd></div>
+       <div><dt>Pasajeros transportados</dt><dd>${race.transported}</dd></div>
+       <div><dt>Pasadas al límite</dt><dd>${race.nearMisses}</dd></div>
+       <div><dt>Mejor combo</dt><dd>×${race.bestCombo}</dd></div>
+       <div><dt>Choques / infracciones</dt><dd>${race.crashes} / ${race.violations}</dd></div>
+       <div><dt>Tiempo de viaje</dt><dd>${timeLabel(race.elapsed)}</dd></div>
+     </dl>`,
     [
       ['Correr de nuevo', startRace],
       ['Volver al inicio', backToGrid],
@@ -813,6 +650,7 @@ function showControls() {
   const rows = [
     ['Acelerar', ['W', '↑']],
     ['Frenar', ['S', '↓']],
+    ['Reversa', ['W + S', '↑ + ↓']],
     ['Doblar a la izquierda', ['A', '←']],
     ['Doblar a la derecha', ['D', '→']],
     ['Bocina', ['H']],
@@ -827,7 +665,7 @@ function showControls() {
   modal(
     'controls',
     'Al volante',
-    `<p>Con más pasajeros, empezá a frenar antes. En las paradas podés acelerar en cualquier momento. Si queda gente por subir o bajar, perdés tiempo.</p><p>Esperá el verde y cedé el paso a los peatones. Completá una parada sin choques ni infracciones en el tramo para ganar un bono.</p><dl class="controls-list">${list}</dl>`,
+    `<p>Frená en la zona amarilla cuando el reloj marque cero. Tenés un margen de ${ON_TIME_WINDOW} segundos. Llegar temprano, tarde o pasar de largo cuesta puntos.</p><p>Encadená pasadas al límite, subidas y bajadas. Los choques, las infracciones y los desvíos cuestan puntos. Volvé a la línea amarilla del minimapa para retomar el recorrido.</p><p>Para dar marcha atrás, mantené ambos pedales apretados.</p><dl class="controls-list">${list}</dl>`,
     [[live ? 'Seguir corriendo' : 'Volver', live ? resumeRace : closeModal]],
   );
 }
@@ -924,6 +762,7 @@ for (const el of document.querySelectorAll('[data-drive]')) {
 }
 new ResizeObserver(() => {
   view?.resize();
+  if (state.mode !== 'grid') drawRouteMap($('live-map'), race);
   if (
     view &&
     state.mode !== 'grid' &&
@@ -932,10 +771,8 @@ new ResizeObserver(() => {
   )
     view.draw(0);
 }).observe($('stage'));
-new ResizeObserver(() =>
-  drawMap(state.mode === 'grid' ? 0 : race.distance / TRACK_LENGTH),
-).observe($('map'));
+new ResizeObserver(() => drawRouteMap($('map'))).observe($('map'));
 showBest();
 showFull();
 showSound();
-drawMap();
+drawRouteMap($('map'));

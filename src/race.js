@@ -1,25 +1,33 @@
 import { Body, Box, SAPBroadphase, Vec3, World } from 'cannon-es';
-import { CROSSINGS, getSignal } from './transit.js';
+import { AVENUES, ROAD_LIMITS, ROAD_PROPS, isOnRoute } from './map.js';
+import { CROSSINGS, getSignal, getWalkers, queuePosition } from './transit.js';
 
 export const TRACK_LENGTH = 3000;
 export const STOPS = [
-  { distance: 450, name: 'San Juan', x: 9, board: 5, alight: 1, bonus: 54 },
+  { distance: 450, name: 'San Juan', x: 9, board: 5, alight: 1 },
   {
     distance: 1130,
     name: 'Avenida de Mayo',
     x: 9,
     board: 6,
     alight: 3,
-    bonus: 70,
   },
-  { distance: 1930, name: 'Lavalle', x: 9, board: 5, alight: 4, bonus: 64 },
-  { distance: 2670, name: 'Santa Fe', x: 9, board: 4, alight: 6, bonus: 29 },
+  { distance: 1930, name: 'Lavalle', x: 9, board: 5, alight: 4 },
+  { distance: 2670, name: 'Santa Fe', x: 9, board: 4, alight: 6 },
 ];
-const TICK = 1 / 60;
-const TOP_SPEED = 36;
+export const TICK = 1 / 60;
+export const ON_TIME_WINDOW = 3;
+const SECONDS_PER_STOP = 20;
+const TOP_SPEED = 52;
+const COMBO_SECONDS = 6;
+
 const WHEELBASE = 4.75;
 const REAR_AXLE = 2.04;
-const LANES = [-8.5, -4.25, 0, 4.25, 8.5];
+const ROAD_LANES = [
+  [-8.5, -4.25, 0, 4.25, 8.5],
+  ...AVENUES.slice(1).map(({ x }) => [x - 2.3, x + 2.3]),
+];
+const LANES = ROAD_LANES.flat();
 const COLORS = [
   0x242b34, 0x82bcb3, 0xd46b47, 0xf0dfb6, 0x90a6bd, 0xd88a55, 0x758d95,
   0xd5c8a9,
@@ -76,7 +84,8 @@ function firstAhead(lane, distance) {
     high = lane.length;
   while (low < high) {
     const middle = (low + high) >>> 1;
-    if (lane[middle].distance <= distance) low = middle + 1;
+    if (lane[middle].distance * lane[middle].direction <= distance)
+      low = middle + 1;
     else high = middle;
   }
   return low;
@@ -95,6 +104,7 @@ class Driver {
     this.player.angularFactor.set(0, 1, 0);
     this.world.addBody(this.player);
     this.hitTimes = new Map();
+    this.encounters = new Map();
     this.player.addEventListener('collide', ({ body, contact }) => {
       const impact = Math.abs(contact.getImpactVelocityAlongNormal());
       if (
@@ -103,12 +113,13 @@ class Driver {
       )
         return;
       this.hitTimes.set(body.id, this.elapsed);
+      this.encounters.set(body.prop ?? body.id, 'contact');
       const amount = Math.ceil(clamp((impact - 2) * 1.35, 1, 24));
-      const penalty = Math.max(1, Math.round(amount / 5));
+      const penalty = 15 + amount * 5;
       this.damage = Math.min(100, this.damage + amount);
       this.crashes++;
       this.recentHit = 1;
-      this.penalize(penalty);
+      this.addScore('Choque', -penalty);
       this.lastDamage = {
         elapsed: this.elapsed,
         damage: this.damage,
@@ -123,7 +134,7 @@ class Driver {
     this.checkpoint = {
       distance,
       x,
-      timeLeft: 68,
+      timeLeft: SECONDS_PER_STOP,
       served: 0,
       stopIndex: 0,
       passengers: 3,
@@ -134,8 +145,12 @@ class Driver {
       lastService: null,
       lastDamage: null,
       lastViolation: null,
-      penaltySeconds: 0,
-      cleanBonusSeconds: 0,
+      score: 0,
+      combo: 0,
+      bestCombo: 0,
+      lastScore: null,
+      nearMisses: 0,
+      transported: 0,
       penalizedCrossings: [],
       serviceHistory: [],
     };
@@ -144,25 +159,14 @@ class Driver {
 
   restoreDriver() {
     const saved = this.checkpoint;
-    this.elapsed = saved.elapsed;
-    this.timeLeft = saved.timeLeft;
-    for (const field of [
-      'served',
-      'stopIndex',
-      'passengers',
-      'damage',
-      'crashes',
-      'violations',
-      'lastService',
-      'lastDamage',
-      'lastViolation',
-      'penaltySeconds',
-      'cleanBonusSeconds',
-    ])
-      this[field] = saved[field];
-    this.penalizedCrossings = new Set(saved.penalizedCrossings);
-    this.serviceHistory = saved.serviceHistory.slice();
-    this.cleanStart = this.crashes + this.violations;
+    const { x, distance, penalizedCrossings, serviceHistory, ...state } = saved;
+    Object.assign(this, state);
+    this.penalizedCrossings = new Set(penalizedCrossings);
+    this.serviceHistory = serviceHistory.slice();
+    this.arrival = null;
+    this.lateCharged = false;
+    this.offRoute = !isOnRoute(x);
+    this.encounters.clear();
     this.disconnected = false;
     this.finished = false;
     this.failed = null;
@@ -171,7 +175,7 @@ class Driver {
     prepareStop(this);
     this.heading = this.lean = this.steerAngle = this.yawRate = 0;
     this.setMass();
-    this.player.position.set(saved.x, 1.44, -saved.distance);
+    this.player.position.set(x, 1.44, -distance);
     this.player.velocity.setZero();
     this.player.angularVelocity.setZero();
     this.player.quaternion.set(0, 0, 0, 1);
@@ -183,13 +187,19 @@ class Driver {
     loadPassengers(this.player, this.passengers);
   }
 
-  penalize(seconds) {
-    this.penaltySeconds += seconds;
-    this.timeLeft = Math.max(0, this.timeLeft - seconds);
+  addScore(label, points, chain = true) {
+    if (points < 0) this.combo = 0;
+    else if (chain) {
+      this.combo = Math.min(this.combo + 1, 8);
+      this.bestCombo = Math.max(this.bestCombo, this.combo);
+      points *= this.combo;
+    }
+    this.score += points;
+    this.lastScore = { elapsed: this.elapsed, label, points };
   }
 
   get distance() {
-    return Math.max(0, -this.player.position.z);
+    return -this.player.position.z || 0;
   }
   get x() {
     return this.player.position.x;
@@ -205,6 +215,11 @@ class Driver {
     return stop
       ? stop.board - this.boarded + this.alightTarget - this.alighted
       : 0;
+  }
+  get inStopBay() {
+    const stop = STOPS[this.stopIndex];
+    return !!stop && Math.abs(this.distance - stop.distance) <= 13 &&
+      Math.abs(this.x - stop.x) <= 2.7;
   }
   get nose() {
     return (
@@ -222,23 +237,25 @@ class Driver {
     const load = this.massKg / EMPTY_MASS;
     const steer = Number(Boolean(input.left)) - Number(Boolean(input.right));
     const steeringLimit = Math.min(
-      0.53,
-      Math.atan((WHEELBASE * 10.6) / load / Math.max(1, forward * forward)),
+      0.62,
+      Math.atan((WHEELBASE * 18) / load / Math.max(1, forward * forward)),
     );
     this.steerAngle +=
       ((steer * steeringLimit - this.steerAngle) * TICK) /
       ((steer ? 0.18 : 0.12) + TICK);
-    let targetYaw = (forward * Math.tan(this.steerAngle)) / WHEELBASE;
-    if (this.heading * targetYaw > 0)
-      targetYaw *= Math.max(0, 1 - (this.heading / 0.97) ** 4);
+    const targetYaw = (forward * Math.tan(this.steerAngle)) / WHEELBASE;
     this.yawRate += ((targetYaw - this.yawRate) * TICK) / (0.13 * load + TICK);
     if (Math.abs(forward) < 0.07) this.yawRate = 0;
     this.heading += this.yawRate * TICK;
-    const resistance = ((input.brake ? 18 : 1.8) * TICK) / load;
-    const speed =
-      input.gas && !input.brake && forward <= TOP_SPEED
-        ? Math.min(TOP_SPEED, forward + ((8.2 - 0.12 * forward) * TICK) / load)
-        : forward - clamp(forward, -resistance, resistance);
+    const resistance = ((input.brake ? 26 : 1.8) * TICK) / load;
+    let speed = forward - clamp(forward, -resistance, resistance);
+    if (input.gas && !input.brake && forward <= TOP_SPEED)
+      speed = Math.min(
+        TOP_SPEED,
+        forward + ((14.5 - 0.11 * forward) * TICK) / load,
+      );
+    if (input.gas && input.brake && forward <= 0.1)
+      speed = Math.max(-6, forward - (5 * TICK) / load);
     // The rear axle follows the curve. Its rotation gives the bus center a lateral speed.
     const targetSide = -REAR_AXLE * this.yawRate;
     const nextSin = Math.sin(this.heading),
@@ -260,6 +277,7 @@ class Driver {
 
   trafficRules(oldNose, drivers) {
     this.waitingForSignal = false;
+    if (!isOnRoute(this.x)) return;
     const nose = this.nose;
     for (let index = 0; index < CROSSINGS.length; index++) {
       const crossing = CROSSINGS[index],
@@ -304,28 +322,147 @@ class Driver {
       if (!reason) continue;
       this.penalizedCrossings.add(index);
       this.violations++;
-      this.penalize(4);
+      this.addScore(
+        reason === 'red' ? 'Cruce en rojo' : 'Prioridad peatonal',
+        -60,
+      );
       this.lastViolation = {
         elapsed: this.elapsed,
         distance: crossing.distance,
         reason,
-        penalty: 4,
+        penalty: 60,
       };
+    }
+  }
+
+  checkPasses(drivers) {
+    const sin = Math.sin(this.heading),
+      cos = Math.cos(this.heading);
+    const speed = this.speed;
+    const check = (
+      id,
+      x,
+      distance,
+      width,
+      length,
+      heading,
+      label,
+      person = false,
+    ) => {
+      const dx = x - this.x,
+        ds = distance - this.distance;
+      if (Math.abs(ds) > 18 || Math.abs(dx) > 18) {
+        this.encounters.delete(id);
+        return;
+      }
+      const along = ds * cos - dx * sin;
+      const side = Math.abs(dx * cos + ds * sin);
+      const a = Math.abs(Math.cos(heading - this.heading));
+      const b = Math.abs(Math.sin(heading - this.heading));
+      const reach = 3.8 + a * length + b * width;
+      const clearance = side - (1.28 + a * width + b * length);
+      const state = this.encounters.get(id);
+      if (Math.abs(along) <= reach) {
+        if (clearance <= 0) {
+          if (person && speed > 5 && state !== 'contact') {
+            this.crashes++;
+            this.addScore('Accidente peatonal', -150);
+          }
+          this.encounters.set(id, 'contact');
+        } else if (along >= 0 && speed > 30 && clearance < 1.7 && !state) {
+          this.encounters.set(id, 'near');
+        }
+      } else {
+        if (
+          state === 'near' &&
+          speed > 30 &&
+          along < -reach &&
+          along > -reach - 3
+        ) {
+          this.nearMisses++;
+          this.addScore(label, 40);
+        }
+        this.encounters.delete(id);
+      }
+    };
+    for (const car of this.traffic)
+      check(
+        car.body.id,
+        car.x,
+        car.distance,
+        car.halfWidth,
+        car.halfLength,
+        car.heading,
+        'Fino al volante',
+      );
+    for (const other of drivers)
+      if (other !== this)
+        check(
+          other.player.id,
+          other.x,
+          other.distance,
+          1.28,
+          3.8,
+          other.heading,
+          'Fino entre bondis',
+        );
+    for (const prop of ROAD_PROPS)
+      check(prop, prop.x, prop.distance, prop.radius, prop.radius, 0, 'Al ras');
+    for (const crossing of CROSSINGS) {
+      if (Math.abs(this.distance - crossing.distance) > 20) continue;
+      getWalkers(crossing, this.elapsed).forEach((walker, i) =>
+        check(
+          'cruce' + crossing.distance + '/' + i,
+          walker.x,
+          walker.distance,
+          0.25,
+          0.25,
+          0,
+          'Cerca del peatón',
+          true,
+        ),
+      );
+    }
+    for (const [index, stop] of STOPS.entries()) {
+      if (
+        Math.abs(this.distance - stop.distance) > 20 ||
+        (this.boarding && this.stopIndex === index)
+      )
+        continue;
+      for (
+        let i = this.serviceHistory[index]?.boarded || 0;
+        i < stop.board;
+        i++
+      ) {
+        const person = queuePosition(stop, i);
+        check(
+          'parada' + index + '/' + i,
+          person.x,
+          -person.z,
+          0.25,
+          0.25,
+          0,
+          'Cerca del peatón',
+          true,
+        );
+      }
     }
   }
 
   finishService() {
     const stop = STOPS[this.stopIndex],
       waiting = this.waiting;
-    const complete = waiting === 0,
-      bonus = complete ? stop.bonus : 0;
-    const cleanBonus =
-      complete && this.crashes + this.violations === this.cleanStart ? 4 : 0;
-    const penalty = 2 * waiting;
-    this.penalize(penalty);
-    this.cleanBonusSeconds += cleanBonus;
-    this.timeLeft += bonus + cleanBonus;
-    if (complete) this.served++;
+    const complete = waiting === 0;
+    const penalty = waiting * 30;
+    if (complete) {
+      this.served++;
+      this.addScore('Parada completa', 80);
+    } else {
+      this.addScore(
+        this.arrival ? 'Servicio incompleto' : 'Parada omitida',
+        -penalty,
+      );
+    }
     this.lastService = {
       name: stop.name,
       distance: stop.distance,
@@ -335,45 +472,32 @@ class Driver {
       waiting,
       leftAtCurb: stop.board - this.boarded,
       complete,
-      bonus,
-      cleanBonus,
+      timing: this.arrival || 'missed',
       penalty,
     };
     this.serviceHistory[this.stopIndex] = this.lastService;
     this.stopIndex++;
-    this.cleanStart = this.crashes + this.violations;
+    this.arrival = null;
+    this.lateCharged = false;
+    this.timeLeft = this.stopIndex < STOPS.length ? SECONDS_PER_STOP : 0;
     prepareStop(this);
-    if (this.timeLeft > 0)
-      this.checkpoint = {
-        distance: this.distance,
-        x: this.x,
-        served: this.served,
-        stopIndex: this.stopIndex,
-        timeLeft: this.timeLeft,
-        passengers: this.passengers,
-        elapsed: this.elapsed,
-        damage: this.damage,
-        crashes: this.crashes,
-        violations: this.violations,
-        lastService: this.lastService,
-        lastDamage: this.lastDamage,
-        lastViolation: this.lastViolation,
-        penaltySeconds: this.penaltySeconds,
-        cleanBonusSeconds: this.cleanBonusSeconds,
-        penalizedCrossings: [...this.penalizedCrossings],
-        serviceHistory: this.serviceHistory.slice(),
-      };
+    for (const key of Object.keys(this.checkpoint))
+      this.checkpoint[key] = this[key];
+    this.checkpoint.penalizedCrossings = [...this.penalizedCrossings];
+    this.checkpoint.serviceHistory = this.serviceHistory.slice();
   }
 
   updateStops(input) {
     const stop = STOPS[this.stopIndex];
     if (!stop) return;
+    if (!this.boarding) this.timeLeft -= TICK;
+    if (this.timeLeft < -ON_TIME_WINDOW && !this.lateCharged) {
+      this.lateCharged = true;
+      this.addScore('Llegada tarde', -120);
+    }
     const delta = this.distance - stop.distance;
-    const atCurb = Math.abs(delta) <= 13 && this.x >= 7.5;
-    if (
-      delta > 13 ||
-      (this.boarding && ((input.gas && !input.brake) || !atCurb))
-    ) {
+    const atCurb = this.inStopBay;
+    if (delta > 13 || (this.boarding && (input.gas || !atCurb))) {
       this.missedStop = delta > 13;
       this.finishService();
       return;
@@ -381,54 +505,99 @@ class Driver {
     if (!this.boarding) {
       if (!atCurb || this.speed > 0.6 || input.gas) return;
       this.boarding = true;
+      if (this.lateCharged) this.arrival = 'late';
+      else if (this.timeLeft > ON_TIME_WINDOW) {
+        this.arrival = 'early';
+        this.addScore('Llegada anticipada', -90);
+      } else {
+        this.arrival = 'on-time';
+        this.addScore('A horario', 150);
+      }
     }
     if (this.speed > 0.6) return;
+    const boarded = this.boarded,
+      alighted = this.alighted;
     transferPassengers(this, this.player, stop);
+    if (this.boarded > boarded) this.addScore('Ascenso', 15);
+    if (this.alighted > alighted) {
+      this.transported++;
+      this.addScore('Pasajero en destino', 30);
+    }
     if (this.dwell === 1) this.finishService();
   }
 
   finishTick(input, drivers) {
     this.heading = headingOf(this.player);
     this.elapsed += TICK;
+    if (this.combo && this.elapsed - this.lastScore.elapsed > COMBO_SECONDS)
+      this.combo = 0;
+    const offRoute = !isOnRoute(this.x);
+    if (offRoute && !this.offRoute) this.addScore('Fuera de recorrido', -50);
+    this.offRoute = offRoute;
     this.trafficRules(this.oldNose, drivers);
-    if (!this.waitingForSignal)
-      this.timeLeft = Math.max(0, this.timeLeft - TICK);
+    this.checkPasses(drivers);
     this.updateStops(input);
-    if (this.timeLeft === 0) this.failed = 'time';
     if (
       !this.failed &&
       this.stopIndex === STOPS.length &&
       this.distance >= TRACK_LENGTH
     ) {
       this.player.position.z = -TRACK_LENGTH;
+      this.transported += this.passengers;
+      if (this.passengers)
+        this.addScore('Pasajeros en Retiro', this.passengers * 30, false);
+      this.passengers = 0;
+      this.setMass();
+      this.addScore('Fin del recorrido', 500, false);
       this.finished = true;
     }
   }
 }
 
 export class Race extends Driver {
-  constructor() {
+  constructor(random = Math.random) {
     super(new World());
+    this.random = random;
     this.world.broadphase = new SAPBroadphase(this.world);
     this.world.broadphase.axisIndex = 2;
     this.world.defaultContactMaterial.friction = 0.14;
     this.world.defaultContactMaterial.restitution = 0.08;
-    for (const side of [-1, 1]) {
+    for (const x of [ROAD_LIMITS.min, ROAD_LIMITS.max]) {
       this.world.addBody(
         new Body({
           mass: 0,
           collisionFilterGroup: 2,
           shape: new Box(new Vec3(0.5, 2.5, TRACK_LENGTH / 2 + 700)),
-          position: new Vec3(12.8 * side, 1, -TRACK_LENGTH / 2),
+          position: new Vec3(x, 1, -TRACK_LENGTH / 2),
         }),
       );
     }
+    for (const prop of ROAD_PROPS) {
+      const body = new Body({
+        mass: 0,
+        collisionFilterGroup: 2,
+        shape: new Box(new Vec3(prop.radius, 2, prop.radius)),
+        position: new Vec3(prop.x, 2, -prop.distance),
+      });
+      body.prop = prop;
+      this.world.addBody(body);
+    }
+    this.world.addBody(
+      new Body({
+        mass: 0,
+        collisionFilterGroup: 4,
+        shape: new Box(new Vec3(100, 2, 0.5)),
+        position: new Vec3(0, 1, 30),
+      }),
+    );
     this.lanes = LANES.map(() => []);
     this.traffic = Array.from({ length: 89 }, (_, id) => {
       const isBus = id >= 85,
         style = isBus ? id - 85 : id % 3;
       const laneIndex = (id * 3 + 3) % 5;
-      const lane = isBus ? 4.65 : LANES[laneIndex];
+      const road = id < 71 && id % 4 === 1 ? 1 + (Math.floor(id / 4) % 3) : 0;
+      const lanes = ROAD_LANES[road];
+      const lane = isBus ? 4.65 : lanes[laneIndex % lanes.length];
       const service =
         !isBus && id % 14 === 2
           ? ['police', 'ambulance', 'fire'][Math.floor(id / 14) % 3]
@@ -438,6 +607,7 @@ export class Race extends Driver {
         : EMERGENCY[service] || [0.94, 0.77, 2.05, 1280 + (id % 4) * 100];
       const body = new Body({
         mass,
+        collisionFilterMask: 3,
         shape: new Box(new Vec3(halfWidth, halfHeight, halfLength)),
         linearDamping: 0,
         angularDamping: 0.88,
@@ -452,6 +622,8 @@ export class Race extends Driver {
         style,
         service,
         lane,
+        road,
+        direction: AVENUES[road].x < 0 ? -1 : 1,
         body,
         halfWidth,
         halfHeight,
@@ -592,9 +764,11 @@ export class Race extends Driver {
         obstacle.distance +
         direction * (car.halfLength + obstacle.halfLength + 3.7);
     }
+    car.changeIn = 2 + this.random() * 5;
     car.distance = candidate;
     car.x = car.lane;
-    car.heading = car.dwell = 0;
+    car.heading = car.direction > 0 ? 0 : Math.PI;
+    car.dwell = 0;
     car.boarding = false;
     car.stopIndex = STOPS.findIndex((s) => s.distance >= candidate);
     if (car.stopIndex < 0) car.stopIndex = STOPS.length;
@@ -608,7 +782,8 @@ export class Race extends Driver {
     car.crossingIndex = CROSSINGS.findIndex(
       (c) => c.stopLine > candidate + car.halfLength,
     );
-    if (car.crossingIndex < 0) car.crossingIndex = CROSSINGS.length;
+    if (car.road !== 0 || car.crossingIndex < 0)
+      car.crossingIndex = CROSSINGS.length;
     const crossing = CROSSINGS[car.crossingIndex];
     const gap = crossing
       ? crossing.stopLine - candidate - car.halfLength
@@ -619,35 +794,34 @@ export class Race extends Driver {
         : Math.min(car.cruise, Math.sqrt(10 * Math.max(0, gap - 1.2)));
     // Match the queue speed before inserting a vehicle behind it.
     for (const other of occupied) {
-      if (
-        other === car ||
-        other.distance <= candidate ||
-        Math.abs(other.x - car.lane) > 2.7
-      )
+      const ahead = (other.distance - candidate) * car.direction;
+      if (other === car || ahead <= 0 || Math.abs(other.x - car.lane) > 2.7)
         continue;
-      const room =
-        other.distance - candidate - other.halfLength - car.halfLength;
-      initial = Math.min(
-        initial,
-        Math.max(0, -other.body.velocity.z + (room - 2.5) * 0.55),
-      );
-    }
-    for (const driver of drivers) {
-      if (driver.distance <= candidate || Math.abs(driver.x - car.lane) >= 2.7)
-        continue;
+      const room = ahead - other.halfLength - car.halfLength;
       initial = Math.min(
         initial,
         Math.max(
           0,
-          -driver.player.velocity.z +
-            (driver.distance - candidate - 3.8 - car.halfLength - 2.5) * 0.55,
+          -other.body.velocity.z * car.direction + (room - 2.5) * 0.55,
+        ),
+      );
+    }
+    for (const driver of drivers) {
+      const ahead = (driver.distance - candidate) * car.direction;
+      if (ahead <= 0 || Math.abs(driver.x - car.lane) >= 2.7) continue;
+      initial = Math.min(
+        initial,
+        Math.max(
+          0,
+          -driver.player.velocity.z * car.direction +
+            (ahead - 3.8 - car.halfLength - 2.5) * 0.55,
         ),
       );
     }
     car.body.position.set(car.x, car.halfHeight, -candidate);
-    car.body.velocity.set(0, 0, -initial);
+    car.body.velocity.set(0, 0, -initial * car.direction);
     car.body.angularVelocity.setZero();
-    car.body.quaternion.set(0, 0, 0, 1);
+    car.body.quaternion.setFromEuler(0, car.heading, 0);
     car.body.aabbNeedsUpdate = true;
   }
 
@@ -682,7 +856,9 @@ export class Race extends Driver {
       car.body.angularVelocity.y +=
         (Math.sin(angle) * 6 - 3 * car.body.angularVelocity.y) * TICK;
     }
-    this.trafficOrder.sort((a, b) => a.distance - b.distance);
+    this.trafficOrder.sort(
+      (a, b) => a.distance * a.direction - b.distance * b.direction,
+    );
     for (const lane of this.lanes) lane.length = 0;
     for (const car of this.trafficOrder) {
       for (let i = 0; i < LANES.length; i++) {
@@ -693,9 +869,29 @@ export class Race extends Driver {
     for (let n = this.trafficOrder.length - 1; n >= 0; n--) {
       const car = this.trafficOrder[n],
         body = car.body;
-      const current = -body.velocity.z;
+      const current = -body.velocity.z * car.direction;
       let wanted = car.cruise,
         targetX = car.lane;
+      if (car.kind === 'car' && (car.changeIn -= TICK) <= 0) {
+        car.changeIn = 2 + this.random() * 5;
+        car.cruise = 18 + this.random() * 22;
+        const lanes = ROAD_LANES[car.road];
+        const index = lanes.indexOf(car.lane);
+        const lane = lanes[index + (this.random() < 0.5 ? -1 : 1)];
+        if (
+          lane !== undefined &&
+          !this.trafficOrder.some(
+            (other) =>
+              other !== car &&
+              Math.abs(other.x - lane) < 2.7 &&
+              Math.abs(other.distance - car.distance) <
+                10 + Math.abs(body.velocity.z - other.body.velocity.z),
+          )
+        )
+          car.lane = lane;
+        targetX = car.lane;
+        wanted = car.cruise;
+      }
       if (car.kind === 'bus') {
         const next = STOPS[car.stopIndex],
           previous = STOPS[car.stopIndex - 1];
@@ -735,29 +931,32 @@ export class Race extends Driver {
       for (let i = 0; i < LANES.length; i++) {
         if (Math.abs(car.x - LANES[i]) > 2.7) continue;
         const lane = this.lanes[i],
-          index = firstAhead(lane, car.distance);
+          index = firstAhead(lane, car.distance * car.direction);
         const front = lane[index];
         if (
           front &&
           Math.abs(front.x - car.x) < front.halfWidth + car.halfWidth + 0.38
         ) {
           const gap =
-            front.distance - front.halfLength - car.distance - car.halfLength;
+            (front.distance - car.distance) * car.direction -
+            front.halfLength -
+            car.halfLength;
           if (gap < leaderGap) {
             leaderGap = gap;
-            leaderSpeed = Math.max(0, -front.body.velocity.z);
+            leaderSpeed = Math.max(0, -front.body.velocity.z * car.direction);
           }
         }
       }
       for (const driver of drivers) {
-        const playerGap = driver.distance - car.distance - 3.8 - car.halfLength;
+        const ahead = (driver.distance - car.distance) * car.direction;
+        const playerGap = ahead - 3.8 - car.halfLength;
         if (
-          driver.distance > car.distance &&
+          ahead > 0 &&
           Math.abs(driver.x - car.x) < car.halfWidth + 1.55 &&
           playerGap < leaderGap
         ) {
           leaderGap = playerGap;
-          leaderSpeed = Math.max(0, -driver.player.velocity.z);
+          leaderSpeed = Math.max(0, -driver.player.velocity.z * car.direction);
         }
       }
       wanted = Math.min(
@@ -801,24 +1000,25 @@ export class Race extends Driver {
       const desiredSide = clamp((targetX - car.x) * 1.6, -2.8, 2.8);
       const heavy = body.mass > 3000;
       const load = car.kind === 'bus' ? body.mass / EMPTY_MASS : 1;
-      body.velocity.z -= clamp(
-        wanted - current,
-        (-(heavy ? 7.1 : 8.4) * TICK) / load,
-        ((heavy ? 3.2 : 4.1) * TICK) / load,
-      );
+      body.velocity.z -=
+        car.direction *
+        clamp(
+          wanted - current,
+          (-(heavy ? 7.1 : 8.4) * TICK) / load,
+          ((heavy ? 3.2 : 4.1) * TICK) / load,
+        );
       body.velocity.x +=
         clamp((desiredSide - body.velocity.x) * 3.2, -5, 5) * TICK;
-      const desiredYaw = clamp(
-        -Math.atan2(desiredSide, Math.max(6, current)),
+      const straight = car.direction > 0 ? 0 : Math.PI;
+      const turn = clamp(
+        Math.atan2(desiredSide, Math.max(6, current)),
         -0.33,
         0.33,
       );
+      const yawError = straight - car.direction * turn - car.heading;
       body.angularVelocity.y +=
-        clamp(
-          (desiredYaw - car.heading) * 8 - body.angularVelocity.y * 3,
-          -3.2,
-          3.2,
-        ) * TICK;
+        clamp(Math.sin(yawError) * 8 - body.angularVelocity.y * 3, -3.2, 3.2) *
+        TICK;
     }
   }
 

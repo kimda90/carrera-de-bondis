@@ -1,5 +1,6 @@
 import { STOPS, TRACK_LENGTH } from './race.js';
 import { CROSSINGS, getSignal, getWalkers } from './transit.js';
+import { AVENUES, CROSS_STREETS, OBELISCO, PLAZA, PLAZA_ROADS, ROAD_LIMITS, ROAD_PROPS } from './map.js';
 import {
   busLivery,
   queuePosition,
@@ -23,7 +24,6 @@ const shops = [
   'BAR CENTRAL',
   'PANADERÍA',
 ];
-const OBELISCO = 1780;
 
 function paintBuilding(index) {
   const floors = 2 + ((index * 7) % 4);
@@ -86,6 +86,7 @@ export function createFallbackView(container, race) {
     if (v.kind === 'bus') cacheLivery(v, busLivery(v.color, v.style));
   }
   let width, height, focal, horizon, center, eyeX, eyeS, sky, asphalt;
+  let yaw = race.heading || 0, sin = 0, cos = 1, visibleStart, visibleEnd;
 
   function resize() {
     width = Math.max(1, container.clientWidth);
@@ -97,19 +98,22 @@ export function createFallbackView(container, race) {
     focal = Math.min(height * 0.91, width * 1.6);
     horizon = height * 0.44;
     sky = ctx.createLinearGradient(0, 0, 0, horizon);
-    sky.addColorStop(0, '#a18ab2');
-    sky.addColorStop(0.46, '#dfa0a1');
-    sky.addColorStop(0.78, '#f4ada0');
-    sky.addColorStop(1, '#ffda9c');
+    sky.addColorStop(0, '#2680d3');
+    sky.addColorStop(0.46, '#60b1eb');
+    sky.addColorStop(0.78, '#91cff2');
+    sky.addColorStop(1, '#d1edfc');
     asphalt = ctx.createLinearGradient(0, horizon, 0, height);
-    asphalt.addColorStop(0, '#c7948c');
-    asphalt.addColorStop(0.06, '#806979');
-    asphalt.addColorStop(0.19, '#5e5062');
-    asphalt.addColorStop(1, '#493c4c');
+    asphalt.addColorStop(0, '#9aaab3');
+    asphalt.addColorStop(0.06, '#787e86');
+    asphalt.addColorStop(0.19, '#5e646d');
+    asphalt.addColorStop(1, '#505861');
+  }
+  function depth(x, s) {
+    return (s - eyeS) * cos - (x - eyeX) * sin;
   }
   function project(x, y, s) {
-    const k = focal / Math.max(0.45, s - eyeS);
-    return [center + (x - eyeX) * k, horizon + (5.1 - y) * k];
+    const k = focal / Math.max(0.45, depth(x, s));
+    return [center + ((x - eyeX) * cos + (s - eyeS) * sin) * k, horizon + (5.1 - y) * k];
   }
   function polygon(points, color) {
     ctx.fillStyle = color;
@@ -120,10 +124,20 @@ export function createFallbackView(container, race) {
     ctx.fill();
   }
   function face(points, color) {
-    polygon(
-      points.map((v) => project(...v)),
-      color,
-    );
+    const clipped = [];
+    let previous = points[points.length - 1];
+    let d0 = depth(previous[0], previous[2]);
+    for (const vertex of points) {
+      const d1 = depth(vertex[0], vertex[2]);
+      if ((d1 >= 0.5) !== (d0 >= 0.5)) {
+        const t = (0.5 - d0) / (d1 - d0);
+        clipped.push(previous.map((v, i) => v + (vertex[i] - v) * t));
+      }
+      if (d1 >= 0.5) clipped.push(vertex);
+      previous = vertex;
+      d0 = d1;
+    }
+    if (clipped.length > 2) polygon(clipped.map((v) => project(...v)), color);
   }
 
   // Canvas draws affine images. Use narrow screen columns for surfaces that recede.
@@ -181,7 +195,6 @@ export function createFallbackView(container, race) {
     }
   }
   function strip(x1, x2, s1, s2, color) {
-    s1 = Math.max(eyeS + 0.5, s1);
     if (s2 > s1)
       face(
         [
@@ -194,25 +207,34 @@ export function createFallbackView(container, race) {
       );
   }
   function road() {
-    const end = eyeS + 670;
-    ctx.fillStyle = '#c2a88c';
+    const end = visibleEnd;
+    ctx.fillStyle = '#d3c7b8';
     ctx.fillRect(0, horizon, width, height - horizon);
-    strip(-39, -23, eyeS, end, asphalt);
-    strip(-23, -12, eyeS, end, '#8e9667');
-    strip(-12, 12, eyeS, end, asphalt);
-    for (const x of [-23.1, -12, 11.8])
-      strip(x, x + 0.18, eyeS, end, '#e7ca83');
-    for (let s = Math.floor(eyeS / 12) * 12; s < end; s += 12) {
-      for (const x of [-32, -6.3, -2.1, 2.1, 6.3])
-        strip(x, x + 0.13, s, s + 4.6, '#e7dfc9');
+    strip(-48.5, -40.5, visibleStart, end, '#81a344');
+    strip(-23.5, -11.5, visibleStart, end, '#81a344');
+    for (const { x, width: w } of AVENUES)
+      strip(x - w / 2, x + w / 2, visibleStart, end, asphalt);
+    for (let s = Math.floor(visibleStart / 12) * 12; s < end; s += 12) {
+      for (const x of [-56, -35, -29, -6.3, -2.1, 2.1, 6.3, 26])
+        strip(x, x + 0.13, s, s + 4.6, '#eeeade');
     }
-    for (let s = Math.ceil((eyeS - 3) / 120) * 120; s < end; s += 120) {
-      if (CROSSINGS.some((crossing) => crossing.distance === s - 5)) continue;
-      for (let x = -11.6; x < 11.7; x += 1.15)
-        strip(x, x + 0.53, s, s + 2.7, '#dfd6bf');
+    for (const street of CROSS_STREETS) {
+      const s = street.distance;
+      if (s < visibleStart - 8 || s > end + 8) continue;
+      strip(-125, 125, s - 7.5, s + 7.5, asphalt);
+      for (const { x, width: w } of AVENUES)
+        for (let dx = -w / 2 + 0.6; dx < w / 2; dx += 1.12)
+          strip(x + dx, x + dx + 0.54, s - 6.5, s - 3.7, '#eeeade');
+    }
+    if (visibleStart < 1870 && end > 1710) {
+      for (const points of PLAZA_ROADS)
+        face(points.map(([x, s]) => [x, 0.1, s]), asphalt);
+      face(PLAZA.map(([x, s]) => [x, 0.15, s]), '#dfcfb9');
+      strip(-23, -16, 1745, 1774, '#70a44a');
+      strip(-25, -17, 1804, 1831, '#70a44a');
     }
     for (const crossing of CROSSINGS) {
-      if (crossing.distance < eyeS - 3 || crossing.stopLine > end) continue;
+      if (crossing.distance < visibleStart - 3 || crossing.stopLine > end) continue;
       strip(
         -11.8,
         11.8,
@@ -230,7 +252,7 @@ export function createFallbackView(container, race) {
         );
     }
     for (const stop of STOPS) {
-      if (stop.distance < eyeS - 14 || stop.distance > end) continue;
+      if (stop.distance < visibleStart - 14 || stop.distance > end) continue;
       const s = stop.distance;
       strip(7.45, 11.87, s - 13, s + 13, '#80725b');
       strip(7.45, 7.65, s - 13, s + 13, '#ffc957');
@@ -239,7 +261,7 @@ export function createFallbackView(container, race) {
       for (let dz = -10; dz < 12; dz += 2)
         strip(10.9, 11.85, s + dz, s + dz + 0.35, '#e8c879');
     }
-    if (TRACK_LENGTH > eyeS && TRACK_LENGTH < end) {
+    if (TRACK_LENGTH > visibleStart && TRACK_LENGTH < end) {
       for (let i = 0; i < 24; i++) {
         for (let j = 0; j < 2; j++)
           strip(
@@ -253,11 +275,11 @@ export function createFallbackView(container, race) {
     }
   }
   function building(s, side, index) {
-    const x = side > 0 ? 18 : -42;
+    const x = side > 0 ? ROAD_LIMITS.max + 1 : ROAD_LIMITS.min - 1;
     const farX = x + 10 * side;
     const { image, height: h } = buildings[index];
     const widthM = 19.3;
-    if (s > eyeS + 0.45) {
+    if (depth(x, s) > 0.45) {
       texture(image, (u, v) =>
         project(Math.min(x, farX) + 10 * u, h * (1 - v), s),
       );
@@ -277,7 +299,7 @@ export function createFallbackView(container, race) {
   }
   function tree(x, s, seed) {
     const [px, py] = project(x, 0, s);
-    const k = focal / (s - eyeS);
+    const k = focal / depth(x, s);
     if (px + k * 3 < 0 || px - k * 3 > width) return;
     const silhouette = (pts) => pts.map(([a, b]) => [px + a * k, py - b * k]);
     polygon(
@@ -319,7 +341,7 @@ export function createFallbackView(container, race) {
       [x + dir * 3.3, 9.25],
     ];
     ctx.strokeStyle = '#56605e';
-    ctx.lineWidth = Math.max(0.6, (focal * 0.12) / (s - eyeS));
+    ctx.lineWidth = Math.max(0.6, (focal * 0.12) / depth(x, s));
     ctx.beginPath();
     pts.forEach(([px, py], i) =>
       ctx[i ? 'lineTo' : 'moveTo'](...project(px, py, s)),
@@ -336,8 +358,8 @@ export function createFallbackView(container, race) {
     );
   }
   function landmark(s) {
-    const x = -17.4,
-      h = 52;
+    const x = OBELISCO.x,
+      h = 61.5;
     face(
       [
         [x - 3, 0, s - 3],
@@ -360,7 +382,7 @@ export function createFallbackView(container, race) {
       [
         [x - 1.49, h, s - 1.5],
         [x + 1.49, h, s - 1.5],
-        [x, 57.3, s],
+        [x, 67.5, s],
       ],
       '#f6e9ca',
     );
@@ -368,16 +390,16 @@ export function createFallbackView(container, race) {
       [
         [x + 1.49, h, s - 1.5],
         [x + 1.49, h, s + 1.5],
-        [x, 57.3, s],
+        [x, 67.5, s],
       ],
       '#c6b699',
     );
     face(
       [
-        [x - 0.25, 49, s - 1.6],
-        [x + 0.25, 49, s - 1.6],
-        [x + 0.25, 50.6, s - 1.6],
-        [x - 0.25, 50.6, s - 1.6],
+        [x - 0.25, 58, s - 1.6],
+        [x + 0.25, 58, s - 1.6],
+        [x + 0.25, 60, s - 1.6],
+        [x - 0.25, 60, s - 1.6],
       ],
       '#817b6e',
     );
@@ -391,7 +413,7 @@ export function createFallbackView(container, race) {
         y,
         vehicle.distance + s * cos + x * sin,
       );
-    const side = eyeX > vehicle.x ? 1 : -1;
+    const side = (eyeX - vehicle.x) * cos + (eyeS - vehicle.distance) * sin > 0 ? 1 : -1;
     const body = '#' + vehicle.color.toString(16).padStart(6, '0');
     const plate = (pts, color) =>
       polygon(
@@ -487,7 +509,7 @@ export function createFallbackView(container, race) {
       for (const x of [-w * 0.88, w * 0.88])
         rectangle(x - 0.08, x + 0.08, 0.42, 0.64, -len - 0.02, '#ff765e');
       const [tx, ty] = p(0, h * 0.55, -len - 0.03);
-      const scale = focal / Math.max(1, vehicle.distance - len - eyeS);
+      const scale = focal / Math.max(1, depth(vehicle.x, vehicle.distance - len));
       if (scale > 6) {
         ctx.font = 'bold ' + Math.max(4, scale * 0.2) + 'px sans-serif';
         ctx.textAlign = 'center';
@@ -583,7 +605,7 @@ export function createFallbackView(container, race) {
         pts.map((v) => p(...v)),
         color,
       );
-    const side = eyeX > v.x ? 1 : -1;
+    const side = (eyeX - v.x) * cos + (eyeS - v.distance) * sin > 0 ? 1 : -1;
     paint(
       [
         [-1.6, 0.01, -4.2],
@@ -813,7 +835,7 @@ export function createFallbackView(container, race) {
   function trafficLight(x, crossing, signal) {
     const distance = crossing.distance + 2.3;
     const [px, py] = project(x, 0, distance);
-    const scale = focal / (distance - eyeS);
+    const scale = focal / depth(x, distance);
     ctx.fillStyle = '#47524f';
     ctx.fillRect(
       px - 0.09 * scale,
@@ -882,7 +904,7 @@ export function createFallbackView(container, race) {
       '#ffbd51',
     );
     const [px, py] = project(14.1, 3.45, s - 4);
-    const k = focal / (s - 4 - eyeS);
+    const k = focal / depth(14.1, s - 4);
     if (k <= 0) return;
     ctx.fillStyle = '#393842';
     ctx.fillRect(px - 1.85 * k, py - 0.43 * k, 3.7 * k, 0.86 * k);
@@ -901,9 +923,15 @@ export function createFallbackView(container, race) {
       person(place.x, -place.z, i);
     }
   }
-  function draw() {
-    eyeX = race.x * 0.94 + 2.05;
-    eyeS = race.distance - 13.9;
+  function draw(dt = 0) {
+    const turn = race.heading - yaw;
+    yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * (dt > 0 ? 1 - Math.exp(-dt * 5) : 1);
+    sin = Math.sin(yaw);
+    cos = Math.cos(yaw);
+    eyeX = race.x + 13.9 * sin + 2.05 * cos;
+    eyeS = race.distance - 13.9 * cos + 2.05 * sin;
+    visibleStart = Math.min(eyeS, eyeS + 580 * cos) - 110;
+    visibleEnd = Math.max(eyeS, eyeS + 580 * cos) + 110;
     center =
       width * 0.5 +
       focal * 0.13 +
@@ -946,45 +974,57 @@ export function createFallbackView(container, race) {
           [x + 153, y - 4],
           [x + 165, y],
         ],
-        '#ffd2b4',
+        '#fff9eb',
       );
     }
     road();
     const objects = [];
-    const add = (s, fn) => {
-      if (s > eyeS + 0.55 && s < eyeS + 490) objects.push([s, fn]);
+    const add = (s, fn, x) => {
+      if (s < visibleStart || s > visibleEnd) return;
+      const d = depth(x, s);
+      if (d > 0.55 && d < 530) objects.push([d, fn]);
     };
-    const first = Math.floor(eyeS / 20) - 1;
-    for (let i = first; i < first + 25; i++) {
+    const first = Math.floor(visibleStart / 20);
+    for (let i = first; i * 20 < visibleEnd; i++) {
       const s = i * 20;
       for (const side of [-1, 1]) {
         const start = s + (side > 0 ? 0 : 6);
-        add(start + 19.3, () =>
-          building(start, side, (((i * 5 + side * 2) % 6) + 6) % 6),
-        );
-        if (!(side < 0 && Math.abs(s - OBELISCO) < 15)) {
-          add(s + 9, () => tree(side > 0 ? 15.5 : -17, s + 9, i + side));
+        const x = side > 0 ? ROAD_LIMITS.max + 1 : ROAD_LIMITS.min - 1;
+        const diagonalDistance = side > 0 ? 1745 : 1843;
+        if (!CROSS_STREETS.some((street) => Math.abs(street.distance - start - 9.6) < 13) &&
+            Math.abs(start + 9.6 - diagonalDistance) > 16)
+          add(start + 9.6, () => building(start, side, (((i * 5 + side * 2) % 6) + 6) % 6), x);
+        if (Math.abs(s - OBELISCO.distance) > 55 && !STOPS.some((stop) => Math.abs(stop.distance - s - 9) < 14)) {
+          const treeX = side > 0 ? 15.5 : -17;
+          add(s + 9, () => tree(treeX, s + 9, i + side), treeX);
         }
-        if (i % 2 === 0) add(start + 2, () => lamp(side * 12.5, start + 2));
       }
     }
-    const remaining = OBELISCO - race.distance;
-    const apparent =
-      remaining <= 150
-        ? remaining
-        : 150 + (remaining - 150) / (1 + (remaining - 150) / 110);
-    const monument = race.distance + apparent;
-    add(monument, () => landmark(monument));
-    STOPS.forEach((stop, i) => add(stop.distance - 4, () => station(stop, i)));
+    for (const prop of ROAD_PROPS) {
+      if (prop.kind === 'lamp') add(prop.distance, () => lamp(prop.x, prop.distance), prop.x);
+    }
+    add(OBELISCO.distance, () => landmark(OBELISCO.distance), OBELISCO.x);
+    add(1749, () => {
+      const [x, y] = project(-19.4, 0.4, 1749);
+      const k = focal / depth(-19.4, 1749);
+      ctx.font = '1000 ' + Math.max(1, k * 4.3) + 'px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = '#3e783c';
+      ctx.fillText('BA', x, y);
+    }, -19.4);
+    STOPS.forEach((stop, i) => add(stop.distance - 4, () => station(stop, i), 14.1));
     for (const crossing of CROSSINGS) {
-      if (crossing.distance < eyeS - 3 || crossing.distance > eyeS + 490)
+      if (crossing.distance < visibleStart - 3 || crossing.distance > visibleEnd)
         continue;
       const signal = getSignal(crossing, (race.groupElapsed ?? race.elapsed));
       for (const x of [-12.35, 12.35])
-        add(crossing.distance + 2.3, () => trafficLight(x, crossing, signal));
+        add(crossing.distance + 2.3, () => trafficLight(x, crossing, signal), x);
       for (const walker of getWalkers(crossing, (race.groupElapsed ?? race.elapsed)))
-        add(walker.distance, () =>
-          person(walker.x, walker.distance, walker.style, walker.walk),
+        add(
+          walker.distance,
+          () => person(walker.x, walker.distance, walker.style, walker.walk),
+          walker.x,
         );
     }
     for (const v of race.traffic) {
@@ -992,17 +1032,17 @@ export function createFallbackView(container, race) {
         add(v.distance - 4.1, () => {
           bus(v);
           if (v.boarding) transfer(v);
-        });
-      else add(v.distance - v.halfLength, () => car(v));
+        }, v.x);
+      else add(v.distance - v.halfLength, () => car(v), v.x);
     }
     race.peers?.forEach((v) => {
       if (!skins.has('rival')) cacheLivery('rival', busLivery(0x25d9df, 1));
-      add(v.distance - 4.1, () => bus(v, 'rival'));
+      add(v.distance - 4.1, () => bus(v, 'rival'), v.x);
     });
     add(race.distance - 4.1, () => {
       bus(race);
       if (race.boarding) transfer(race);
-    });
+    }, race.x);
     objects.sort((a, b) => b[0] - a[0]);
     for (const [, render] of objects) render();
   }

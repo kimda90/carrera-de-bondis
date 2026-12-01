@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { queuePosition } from './transit.js';
+export { queuePosition } from './transit.js';
 
 const cream = '#fff0ce';
 const red = '#d64732';
@@ -1021,8 +1023,8 @@ export function createCarFleet(scene, cars) {
     for (const layer of all) layer.count = 0;
     for (const { states, spec, near, far, shadow } of batches) {
       for (const state of states) {
-        const gap = state.distance - distance;
-        if (gap <= -15 || gap >= 350) continue;
+        const gap = Math.abs(state.distance - distance);
+        if (gap >= 350) continue;
         sphere.center.set(state.x, 1.1, -state.distance);
         sphere.radius = spec ? spec.halfLength + 0.55 : 2.65;
         if (!frustum.intersectsSphere(sphere)) continue;
@@ -1148,13 +1150,6 @@ function walk(person, x, y, z, direction, rhythm, intensity) {
   person.children[2].rotation.x = -step * 0.8;
   person.children[3].rotation.x = -step;
   person.children[4].rotation.x = step * 0.8;
-}
-
-export function queuePosition(stop, index) {
-  return {
-    x: 12.65 + (index % 2) * 0.36,
-    z: -stop.distance - 1.17 + index * 0.56,
-  };
 }
 
 function exchange(parts, bus, state, stop, elapsed, close) {

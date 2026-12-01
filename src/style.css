@@ -566,6 +566,7 @@ footer b {
   color: #646a5f;
   margin: 0 4px;
 }
+footer a { color: inherit; text-underline-offset: 3px; }
 .footer-line {
   height: 1px;
   flex: 1;
@@ -631,8 +632,17 @@ body:not([data-mode='grid']) .stage {
   padding: 8px 13px;
 }
 .hud-time {
+  max-width: 180px;
   border-left: 4px solid var(--yellow);
+  background: linear-gradient(105deg, #172122ed, #172122b0);
 }
+#clock-window {
+  display: block;
+  color: #fff5ce;
+  font: 700 .85rem var(--cond);
+}
+.hud-time.on-time { border-color: #b0fa62; }
+.hud-time.on-time b, .hud-time.on-time #clock-window { color: #b0fa62; }
 .hud-time small,
 .distance-box small {
   display: flex;
@@ -646,7 +656,11 @@ body:not([data-mode='grid']) .stage {
   width: 13px;
 }
 .hud-time b {
-  font: 800 italic clamp(1.7rem, 3.4vw, 3rem) / 1.05 var(--cond);
+  display: block;
+  color: #ffe03c;
+  font: 900 italic clamp(2.4rem, 4vw, 4rem) / .95 var(--cond);
+  text-shadow: 2px 2px #131b1b;
+  margin: 3px 0;
   font-variant-numeric: tabular-nums;
 }
 .hud-button {
@@ -657,7 +671,32 @@ body:not([data-mode='grid']) .stage {
   border-color: #eeeece87;
 }
 .distance-box {
-  min-width: 145px;
+  width: clamp(156px, 14vw, 200px);
+  padding: 7px;
+}
+.map-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+#route-status {
+  font: 700 .83rem var(--cond);
+  color: #b7ed81;
+}
+#route-status.off-route { color: #ffac72; }
+#live-map {
+  display: block;
+  width: 100%;
+  height: clamp(68px, 12vh, 106px);
+  margin: 4px 0;
+  border: 1px solid #58a29b70;
+  border-radius: 2px;
+}
+
+#group-position {
+  display: block;
+  color: #d4fcb8;
+  font: 700 .86rem var(--cond);
 }
 .distance-box strong {
   font: 700 1.1rem var(--cond);
@@ -1181,9 +1220,40 @@ body[data-mode='loading'] .countdown {
   text-shadow: 0 1px 2px #20211c;
 }
 .race-tools {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: start;
   gap: 7px;
 }
+.score-box {
+  min-width: 115px;
+  text-align: right;
+  padding: 4px 13px 7px;
+  background: linear-gradient(105deg, #1c251fe0, #15201fef);
+  border-top: 3px solid #c4fc77;
+  transform: skewX(-5deg);
+}
+.score-box small, #combo {
+  display: block;
+  font: 700 .84rem/1 var(--cond);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.score-box b {
+  display: block;
+  font: 900 italic clamp(2rem, 3.6vw, 3.4rem)/1 var(--cond);
+  color: #fff7d6;
+  font-variant-numeric: tabular-nums;
+}
+#combo { margin-top: 3px; color: #cdff79; }
+.modal-sheet .result-score {
+  margin: 10px 0;
+  color: var(--yellow);
+  font: 900 italic 3.3rem/.95 var(--cond);
+}
+.run-stats { font-size: .94rem; }
+.run-stats div { display: flex; justify-content: space-between; gap: 12px; }
+.run-stats dd { margin: 0; font-family: var(--cond); }
 .stop-guide {
   position: absolute;
   z-index: 2;
@@ -1266,7 +1336,7 @@ body[data-mode='loading'] .countdown {
 .signal-guide {
   --lamp: #9ee0aa;
   position: absolute;
-  top: 17px;
+  top: 76px;
   left: 50%;
   transform: translateX(-50%);
   display: grid;
@@ -1311,11 +1381,9 @@ body[data-mode='loading'] .countdown {
 }
 @media (max-width: 650px) {
   .signal-guide {
-    top: 10px;
-    left: 30%;
-    right: 24%;
-    transform: none;
-    padding: 5px 5px;
+    top: 53px;
+    left: 50%;
+    padding: 3px 8px;
   }
   .signal-guide small,
   #condition {
@@ -1359,7 +1427,7 @@ body[data-mode='loading'] .countdown {
   }
   .stop-guide {
     bottom: auto;
-    top: 75px;
+    top: 104px;
     max-width: 85%;
     min-width: 170px;
     padding: 5px 10px;
@@ -1382,4 +1450,18 @@ body[data-mode='loading'] .countdown {
   .course-card .km-badge {
     font-size: 0.55rem;
   }
+}
+
+@media (max-width: 650px) {
+  .race-tools { grid-template-columns: auto auto; justify-items: end; gap: 5px; }
+  .score-box { grid-column: span 2; min-width: 89px; padding: 4px 8px; }
+  #clock-window, .score-box small, #combo { font-size: .74rem; }
+  .distance-box { width: 147px; }
+  .arcade-callout { top: 34%; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  #live-map { height: 48px; }
+  .distance-box { width: 140px; }
+  .distance-box #condition { display: none; }
+  .arcade-callout { top: 35%; }
 }

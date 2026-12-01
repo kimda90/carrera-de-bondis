@@ -1,7 +1,7 @@
 import Peer from 'peerjs';
 
 const PREFIX = 'carrera-bondis-v2-';
-const CHANNEL = 'carrera-v2';
+const CHANNEL = 'carrera-v3';
 const KEYS = ['gas', 'brake', 'left', 'right'];
 const MAX_PLAYERS = 8;
 
@@ -17,6 +17,9 @@ export function createMultiplayer(events, PeerClient = Peer) {
     sequence = 0,
     inputSequence = 0,
     lastMask = -1,
+    lastInputAt = -Infinity,
+    lastEcho = -Infinity,
+    inputRoundTrip = 0.08,
     readySent = false;
   const status = (message) => events.status(message, room);
 
@@ -51,6 +54,9 @@ export function createMultiplayer(events, PeerClient = Peer) {
     active = true;
     sequence = 0;
     lastMask = -1;
+    lastInputAt = lastEcho = -Infinity;
+    inputRoundTrip = 0.08;
+    for (const link of links.values()) link.lastControlStamp = undefined;
     events.start([...drivers]);
   }
 
@@ -109,6 +115,7 @@ export function createMultiplayer(events, PeerClient = Peer) {
         )
           return;
         lastInput = msg.seq;
+        if (Number.isFinite(msg.stamp)) link.lastControlStamp = msg.stamp;
         events.input(
           link.peer,
           Object.fromEntries(
@@ -165,6 +172,11 @@ export function createMultiplayer(events, PeerClient = Peer) {
         typeof msg.snapshot === 'object'
       ) {
         sequence = msg.seq;
+        if (Number.isFinite(msg.echo) && msg.echo > lastEcho && msg.echo <= lastInputAt) {
+          const sample = Math.min(0.25, Math.max(0, (performance.now() - msg.echo) / 1000));
+          inputRoundTrip = lastEcho === -Infinity ? sample : inputRoundTrip * 0.75 + sample * 0.25;
+          lastEcho = msg.echo;
+        }
         events.frame(msg.snapshot);
       } else if (msg.type === 'reset' && active && msg.round === round) {
         active = false;
@@ -235,6 +247,9 @@ export function createMultiplayer(events, PeerClient = Peer) {
     get roundActive() {
       return active;
     },
+    get inputRoundTrip() {
+      return inputRoundTrip;
+    },
     get connected() {
       return ids.length > 0;
     },
@@ -266,11 +281,13 @@ export function createMultiplayer(events, PeerClient = Peer) {
         (bits, key, i) => bits | (Number(keys[key] === true) << i),
         0,
       );
-      if (mask === lastMask) return;
+      const stamp = performance.now();
+      if (mask === lastMask && stamp - lastInputAt < 750) return;
       lastMask = mask;
+      lastInputAt = stamp;
       links
         .get(ids[0])
-        ?.send({ type: 'input', round, seq: ++inputSequence, mask });
+        ?.send({ type: 'input', round, seq: ++inputSequence, mask, stamp });
     },
     broadcastFrame(snapshot) {
       if (!active || !hosting) return;
@@ -279,9 +296,9 @@ export function createMultiplayer(events, PeerClient = Peer) {
         if (
           link.open &&
           !link.bufferSize &&
-          (link.dataChannel?.bufferedAmount ?? 0) < 32768
+          !link.dataChannel?.bufferedAmount
         )
-          link.send(packet);
+          link.send({ ...packet, echo: link.lastControlStamp });
       }
     },
     endRace() {

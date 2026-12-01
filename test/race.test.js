@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Race, STOPS, TRACK_LENGTH } from '../src/race.js';
+import { ON_TIME_WINDOW, Race, STOPS, TRACK_LENGTH } from '../src/race.js';
 import { CROSSINGS, getSignal } from '../src/transit.js';
+import { ROAD_LIMITS, ROAD_PROPS } from '../src/map.js';
+
+function makeRace() {
+  let seed = 7;
+  return new Race(() => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  });
+}
 
 function ticks(race, count, keys = {}) {
   for (let i = 0; i < count; i++) race.step(1 / 60, keys);
@@ -51,7 +60,7 @@ function place(race, body, x, distance, speed = 0) {
 }
 
 test('the front steers first and the bus retains motion when keys are released', () => {
-  const race = new Race();
+  const race = makeRace();
   ticks(race, 45, { left: true });
   assert.equal(race.heading, 0);
   assert.equal(race.x, 0);
@@ -75,14 +84,17 @@ test('the front steers first and the bus retains motion when keys are released',
   assert.ok(race.speed > speed * 0.9);
   ticks(race, 42, { gas: true, right: true });
   assert.ok(race.steerAngle < 0 && race.yawRate < 0);
+  let enteredSideStreet = false;
   for (let i = 0; i < 520; i++) {
     race.step(1 / 60, { gas: true, right: true });
-    assert.ok(Math.abs(race.x) < 11.15);
+    if (race.offRoute) enteredSideStreet = true;
+    assert.ok(race.x > ROAD_LIMITS.min && race.x < ROAD_LIMITS.max);
   }
+  assert.ok(enteredSideStreet);
 });
 
-test('the keyboard driver serves all four stops in dense traffic without a penalty', () => {
-  const race = new Race();
+test('the keyboard driver serves every stop and finishes in dense traffic', () => {
+  const race = makeRace();
   const cars = race.traffic.filter((car) => car.kind === 'car');
   const buses = race.traffic.filter((car) => car.kind === 'bus');
   assert.equal(cars.length, 85);
@@ -137,31 +149,32 @@ test('the keyboard driver serves all four stops in dense traffic without a penal
     'Every bus boards and rejoins traffic.',
   );
   assert.equal(race.failed, null);
-  assert.ok(race.finished && race.timeLeft > 0);
+  assert.ok(race.finished, 'Driver stopped at ' + race.distance);
   assert.equal(race.distance, TRACK_LENGTH);
   assert.equal(race.served, STOPS.length);
-  assert.equal(race.crashes, 0);
   assert.equal(race.violations, 0);
-  assert.equal(race.penaltySeconds, 0);
-  assert.equal(race.cleanBonusSeconds, 4 * STOPS.length);
-  let passengers = 3;
+  assert.equal(
+    race.transported,
+    3 + STOPS.reduce((total, stop) => total + stop.board, 0),
+  );
+  assert.equal(race.timeLeft, 0);
+  assert.equal(race.lastScore.points, 500);
   for (const [index, stop] of STOPS.entries()) {
     const service = race.serviceHistory[index];
     assert.equal(service.name, stop.name);
     assert.equal(service.boarded, stop.board);
     assert.equal(service.alighted, stop.alight);
-    assert.equal(service.bonus, stop.bonus);
-    assert.equal(service.cleanBonus, 4);
-    passengers += stop.board - stop.alight;
+    assert.ok(service.complete);
+    assert.equal(service.timing, 'late');
   }
-  assert.equal(race.passengers, passengers);
+  assert.equal(race.passengers, 0);
   const time = race.elapsed;
   ticks(race, 15, { gas: true });
   assert.equal(race.elapsed, time);
 });
 
 test('the fourth traffic bus serves San Juan while the player stays at the start', () => {
-  const race = new Race();
+  const race = makeRace();
   const bus = race.traffic.filter((car) => car.kind === 'bus')[3];
   const stop = STOPS[0];
   const initial = bus.passengers;
@@ -189,7 +202,7 @@ test('the fourth traffic bus serves San Juan while the player stays at the start
 
 test('a heavier traffic vehicle transfers more momentum during a rear collision', () => {
   function collide(service) {
-    const race = new Race();
+    const race = makeRace();
     const target = race.traffic[0];
     const striker = race.traffic.find(
       (car) => car !== target && car.service === service,
@@ -210,7 +223,7 @@ test('a heavier traffic vehicle transfers more momentum during a rear collision'
 });
 
 test('a player collision pushes the other vehicle and charges damage once', () => {
-  const race = new Race();
+  const race = makeRace();
   const car = race.traffic.find((v) => v.lane === 0 && !v.service);
   function lineUp() {
     car.x = 0;
@@ -226,22 +239,21 @@ test('a player collision pushes the other vehicle and charges damage once', () =
   assert.ok(car.distance - race.distance >= car.halfLength + 3.8 - 0.08);
   assert.equal(race.crashes, 1);
   assert.ok(race.damage > 0 && race.lastDamage.penalty > 0);
-  assert.equal(race.penaltySeconds, race.lastDamage.penalty);
-  const timeSpent = race.penaltySeconds + race.elapsed;
-  assert.ok(Math.abs(time - race.timeLeft - timeSpent) < 1e-6);
+  assert.equal(race.score, -race.lastDamage.penalty);
+  assert.ok(Math.abs(time - race.timeLeft - race.elapsed) < 1e-6);
   const initialDamage = race.damage;
-  const initialCharge = race.penaltySeconds;
+  const initialScore = race.score;
   lineUp();
   ticks(race, 12, { gas: true });
   assert.ok(-car.body.velocity.z > 4);
   assert.equal(race.crashes, 1);
   assert.equal(race.damage, initialDamage);
-  assert.equal(race.penaltySeconds, initialCharge);
+  assert.equal(race.score, initialScore);
 });
 
 test('a stopped bus retains backward and lateral momentum after an impact', () => {
   for (const axis of ['x', 'z']) {
-    const race = new Race();
+    const race = makeRace();
     const car = race.traffic.find((v) => v.service === 'fire');
     const width = race.player.shapes[0].halfExtents[axis];
     const separation = width + car.body.shapes[0].halfExtents[axis] + 0.05;
@@ -265,14 +277,14 @@ test('a stopped bus retains backward and lateral momentum after an impact', () =
 
 test('passengers increase body mass and braking distance at the same speed', () => {
   function brake(passengers) {
-    const race = new Race();
+    const race = makeRace();
     race.passengers = passengers;
     race.setMass();
-    place(race, race.player, 0, -40, 15);
+    place(race, race.player, 0, 0, 15);
     ticks(race, 120, { brake: true });
     assert.equal(race.speed, 0);
     assert.equal(race.crashes, 0);
-    return { mass: race.massKg, distance: 40 - race.player.position.z };
+    return { mass: race.massKg, distance: race.distance };
   }
   const empty = brake(0);
   const loaded = brake(30);
@@ -281,7 +293,7 @@ test('passengers increase body mass and braking distance at the same speed', () 
 });
 
 test('the player can depart during boarding and pays only for unfinished transfers', () => {
-  const race = new Race();
+  const race = makeRace();
   const stop = STOPS[0];
   Object.assign(race.checkpoint, { x: stop.x, distance: stop.distance });
   race.retry();
@@ -294,40 +306,45 @@ test('the player can depart during boarding and pays only for unfinished transfe
   assert.equal(race.massKg, startMass + 75 * (race.boarded - race.alighted));
   const waiting = race.waiting;
   const distance = race.distance;
+  const score = race.score;
   ticks(race, 3, { gas: true });
   assert.equal(race.boarding, false);
   assert.ok(race.speed > 0 && race.distance > distance);
   assert.equal(race.lastService.complete, false);
   assert.equal(race.lastService.leftAtCurb, stop.board - 2);
   assert.equal(race.lastService.waiting, waiting);
-  assert.equal(race.lastService.penalty, 2 * waiting);
-  assert.equal(race.penaltySeconds, 2 * waiting);
-  assert.equal(race.cleanBonusSeconds, 0);
+  assert.equal(race.lastService.penalty, 30 * waiting);
+  assert.equal(race.score, score - race.lastService.penalty);
+  assert.equal(race.combo, 0);
   assert.equal(race.served, 0);
   assert.equal(race.stopIndex, 1);
 });
 
 test('passing a stop incurs the full transfer penalty and retry restores that checkpoint', () => {
-  const race = new Race();
+  const race = makeRace();
   const stop = STOPS[0];
+  assert.equal(race.timeLeft, 20);
   place(race, race.player, 0, stop.distance + 14);
   ticks(race, 1);
   assert.ok(race.missedStop);
   assert.equal(race.failed, null);
   assert.equal(race.stopIndex, 1);
-  assert.equal(race.penaltySeconds, 2 * (stop.alight + stop.board));
+  assert.equal(race.score, -30 * (stop.alight + stop.board));
+  assert.equal(race.lastService.timing, 'missed');
+  assert.equal(race.timeLeft, 20);
   const saved = race.checkpoint;
-  race.timeLeft = 0.02;
+  race.timeLeft = -ON_TIME_WINDOW + 0.02;
   ticks(race, 4);
-  assert.equal(race.failed, 'time');
-  const expired = race.elapsed;
+  assert.equal(race.failed, null);
+  assert.equal(race.score, saved.score - 120);
   ticks(race, 10, { gas: true });
-  assert.equal(race.elapsed, expired);
+  assert.ok(race.elapsed > saved.elapsed);
+  assert.equal(race.score, saved.score - 120);
   race.retry();
   assert.equal(race.failed, null);
   assert.equal(race.distance, saved.distance);
   assert.equal(race.passengers, saved.passengers);
-  assert.equal(race.penaltySeconds, saved.penaltySeconds);
+  assert.equal(race.score, saved.score);
   assert.equal(race.stopIndex, 1);
   assert.equal(race.speed, 0);
   assert.equal(race.timeLeft, saved.timeLeft);
@@ -337,25 +354,124 @@ test('passing a stop incurs the full transfer penalty and retry restores that ch
   assert.equal(race.passengers, 3);
 });
 
-test('waiting at a red light pauses the clock and a crossing incurs at most one penalty', () => {
+test('a red light counts toward the schedule and a crossing incurs one signal penalty', () => {
   const crossing = CROSSINGS[0];
   for (const [phaseTime, reason] of [
     [25.2, 'red'],
     [29, 'pedestrian'],
   ]) {
-    const race = new Race();
+    const race = makeRace();
     race.elapsed = phaseTime - crossing.offset;
     place(race, race.player, -8.5, crossing.stopLine - 3.8 - 0.1);
     const time = race.timeLeft;
     ticks(race, 2, { brake: true });
     assert.ok(race.waitingForSignal);
-    assert.equal(race.timeLeft, time);
+    assert.ok(race.timeLeft < time);
     assert.equal(race.violations, 0);
     race.player.velocity.z = -10;
     ticks(race, 35, { gas: true });
     assert.ok(race.nose > crossing.distance);
     assert.equal(race.violations, 1);
     assert.equal(race.lastViolation.reason, reason);
-    assert.equal(race.penaltySeconds, 4);
+    assert.equal(race.lastViolation.penalty, 60);
   }
+});
+
+test('arrival timing is recorded before transfers and renews for the next stop', () => {
+  const stop = STOPS[0];
+  for (const [timeLeft, timing, points] of [
+    [ON_TIME_WINDOW + 1, 'early', -90],
+    [0, 'on-time', 150],
+    [-ON_TIME_WINDOW - 1, 'late', -120],
+  ]) {
+    const race = makeRace();
+    Object.assign(race.checkpoint, {
+      x: stop.x,
+      distance: stop.distance,
+      timeLeft,
+    });
+    race.retry();
+    ticks(race, 1);
+    assert.equal(race.score, points);
+    const arrivalTime = race.timeLeft;
+    ticks(race, 60);
+    assert.equal(race.timeLeft, arrivalTime);
+    for (let i = 0; i < 240 && race.boarding; i++) ticks(race, 1);
+    assert.equal(race.lastService.timing, timing);
+    assert.equal(race.transported, stop.alight);
+    assert.equal(race.served, 1);
+    assert.equal(race.timeLeft, 20);
+    assert.ok(race.score > points);
+    assert.ok(race.bestCombo > 1);
+  }
+});
+
+test('safe passes chain across vehicles, props, and people and expire while idle', () => {
+  const race = makeRace();
+  const car = race.traffic[0];
+  for (const other of race.traffic) {
+    if (other !== car) race.world.removeBody(other.body);
+  }
+  race.traffic = race.trafficOrder = [car];
+  const lamp = ROAD_PROPS.find((prop) => prop.kind === 'lamp');
+  car.lane = car.x = -8.5;
+  car.distance = lamp.distance + 6;
+  car.cruise = 5;
+  place(race, car.body, car.x, car.distance, car.cruise);
+  place(race, race.player, lamp.x + 2.1, lamp.distance - 10, 20);
+  ticks(race, 80, { gas: true });
+  assert.equal(race.nearMisses, 2);
+  assert.equal(race.score, 40 + 80);
+  place(race, race.player, 10.85, CROSSINGS[0].distance - 10, 20);
+  ticks(race, 80, { gas: true });
+  assert.ok(race.nearMisses > 2);
+  assert.equal(race.lastScore.label, 'Cerca del peatón');
+  assert.ok(race.combo > 2);
+  const best = race.bestCombo;
+  ticks(race, 400, { brake: true });
+  assert.equal(race.combo, 0);
+  assert.equal(race.bestCombo, best);
+});
+
+test('detours allow top speed and reverse without repeated departure penalties', () => {
+  const race = makeRace();
+  place(race, race.player, 34, 0);
+  ticks(race, 360, { gas: true });
+  assert.ok(race.speed > 170);
+  assert.ok(race.distance > 150 && race.offRoute);
+  assert.equal(race.score, -50);
+  ticks(race, 260, { brake: true, gas: true });
+  const distance = race.distance;
+  ticks(race, 30, { brake: true, gas: true });
+  assert.ok(race.distance < distance);
+  assert.equal(race.score, -50);
+});
+
+test('reverse movement stops at the south end and the bus can drive out again', () => {
+  const race = makeRace();
+  ticks(race, 500, { gas: true, brake: true });
+  assert.ok(race.distance > -30 && race.distance < -24);
+  assert.ok(race.speed < 1);
+  ticks(race, 120, { gas: true });
+  assert.ok(race.distance > -6);
+});
+
+test('traffic selects new lanes and cruising speeds as the run progresses', () => {
+  const race = makeRace();
+  const cars = race.traffic.filter(
+    (car) => car.kind === 'car' && car.cross < 0,
+  );
+  const starting = cars.map((car) => ({ lane: car.lane, cruise: car.cruise }));
+  assert.ok(cars.some((car) => car.x < -20 && car.body.velocity.z > 0));
+  assert.ok(cars.some((car) => car.x > 20 && car.body.velocity.z < 0));
+  ticks(race, 420);
+  assert.ok(
+    cars.some(
+      (car, i) =>
+        car.lane !== starting[i].lane && Math.abs(car.x - starting[i].lane) > 1,
+    ),
+  );
+  assert.ok(
+    cars.some((car, i) => Math.abs(car.cruise - starting[i].cruise) > 5),
+  );
 });

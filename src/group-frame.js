@@ -1,4 +1,4 @@
-import { STOPS } from './race.js';
+import { STOPS, TICK } from './race.js';
 import { CROSSINGS, getSignal } from './transit.js';
 
 const numbers = [
@@ -7,6 +7,7 @@ const numbers = [
   'heading',
   'lean',
   'steerAngle',
+  'yawRate',
   'dwell',
   'recentHit',
   'served',
@@ -18,11 +19,20 @@ const numbers = [
   'damage',
   'crashes',
   'violations',
-  'penaltySeconds',
-  'cleanBonusSeconds',
+  'score',
+  'combo',
+  'bestCombo',
+  'transported',
+  'nearMisses',
 ];
-const flags = ['boarding', 'waitingForSignal', 'finished', 'disconnected'];
-const events = ['lastDamage', 'lastService', 'lastViolation'];
+const flags = [
+  'boarding',
+  'waitingForSignal',
+  'finished',
+  'disconnected',
+  'offRoute',
+];
+const events = ['lastDamage', 'lastService', 'lastViolation', 'lastScore'];
 const busFields = [
   'stopIndex',
   'dwell',
@@ -32,6 +42,7 @@ const busFields = [
   'passengers',
 ];
 const stride = 5; // Across the road, along the road, heading, and both velocity components.
+const playoutDelay = 0.09;
 
 export function makeFrame(race, countdown) {
   const players = [];
@@ -45,12 +56,6 @@ export function makeFrame(race, countdown) {
       vx: driver.player.velocity.x,
       vz: driver.player.velocity.z,
       failed: driver.failed,
-      result: driver.finished
-        ? Math.max(
-            0,
-            driver.elapsed + driver.penaltySeconds - driver.cleanBonusSeconds,
-          )
-        : null,
       pickups: driver.serviceHistory.map((record) => record.boarded),
     };
     for (const key of numbers) state[key] = driver[key];
@@ -62,7 +67,12 @@ export function makeFrame(race, countdown) {
   const buses = [];
   race.traffic.forEach((car, index) => {
     const { x, z } = car.body.velocity;
-    traffic.set([car.x, car.distance, car.heading, x, z], index * stride);
+    const i = index * stride;
+    traffic[i] = car.x;
+    traffic[i + 1] = car.distance;
+    traffic[i + 2] = car.heading;
+    traffic[i + 3] = x;
+    traffic[i + 4] = z;
     if (car.kind === 'bus')
       buses.push([...busFields.map((key) => car[key]), car.boarding]);
   });
@@ -93,8 +103,11 @@ function validPlayer(p, slot) {
     p.alightTarget <= 32 &&
     p.boarded >= 0 &&
     p.boarded <= 32 &&
-    [null, 'time', 'left'].includes(p.failed) &&
-    (p.finished ? Number.isFinite(p.result) : p.result === null) &&
+    (p.failed === null || p.failed === 'left') &&
+    (p.lastScore === null ||
+      (typeof p.lastScore?.label === 'string' &&
+        p.lastScore.label.length <= 80 &&
+        Number.isSafeInteger(p.lastScore.points))) &&
     Array.isArray(p.pickups) &&
     p.pickups.length <= STOPS.length &&
     p.pickups.every((n) => Number.isInteger(n) && n >= 0 && n <= 32) &&
@@ -161,7 +174,7 @@ export function applyFrame(race, frame, ownId) {
   race.peers.clear();
   for (const p of frame.players)
     if (p.id !== ownId && !p.failed && !p.finished && !p.disconnected)
-      race.peers.set(p.id, p);
+      race.peers.set(p.id, { ...p });
 
   let bus = 0;
   race.traffic.forEach((car, index) => {
@@ -182,12 +195,118 @@ export function applyFrame(race, frame, ownId) {
   return true;
 }
 
+function turnBetween(from, to) {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+
+export function createFramePlayback(race, ownId) {
+  const frames = [];
+  const inputs = [];
+  let clock = 0, age = 0, remainder = 0;
+  let offsetX = 0, offsetZ = 0, offsetHeading = 0;
+
+  function predict(input) {
+    race.drive(input);
+    const { position, velocity } = race.player;
+    position.x += velocity.x * TICK;
+    position.z += velocity.z * TICK;
+  }
+
+  function receive(frame, roundTrip = 0) {
+    const previous = frames.at(-1);
+    if (previous && frame?.elapsed < previous.elapsed) return false;
+    const x = race.x, z = race.player.position.z, heading = race.heading;
+    if (!applyFrame(race, frame, ownId)) return false;
+    const resync = !previous || age > 0.5 || frame.elapsed - previous.elapsed > 0.5;
+    if (resync) {
+      frames.length = inputs.length = 0;
+      clock = frame.elapsed - playoutDelay;
+      remainder = 0;
+    }
+    // The host clock stands still during the countdown and after the last finish.
+    if (frames.at(-1)?.elapsed === frame.elapsed) frames.pop();
+    frames.push({ ...frame, traffic: new Float32Array(frame.traffic) });
+    if (frames.length > 12) frames.shift();
+    age = offsetX = offsetZ = offsetHeading = 0;
+    if (resync || frame.countdown || race.finished || race.failed) return true;
+    // Replay the local controls that are still in flight on the round trip.
+    const ticks = Math.min(inputs.length, Math.round(roundTrip / TICK));
+    for (let i = inputs.length - ticks; i < inputs.length; i++) predict(inputs[i]);
+    if (Math.hypot(x - race.x, z - race.player.position.z) < 12) {
+      offsetX = x - race.x;
+      offsetZ = z - race.player.position.z;
+      offsetHeading = turnBetween(race.heading, heading);
+      race.player.position.x = x;
+      race.player.position.z = z;
+      race.heading = heading;
+    }
+    return true;
+  }
+
+  function advance(dt, input) {
+    const latest = frames.at(-1);
+    if (!latest || latest.countdown || dt <= 0) return;
+    const predictionTime = Math.min(dt, Math.max(0, 0.25 - age));
+    age += dt;
+    if (predictionTime > 0 && !race.finished && !race.failed) {
+      race.player.position.x -= offsetX;
+      race.player.position.z -= offsetZ;
+      race.heading -= offsetHeading;
+      remainder += predictionTime;
+      while (remainder >= TICK) {
+        predict(input);
+        inputs.push(input);
+        if (inputs.length > 15) inputs.shift();
+        remainder -= TICK;
+      }
+      const decay = Math.exp(-predictionTime * 14);
+      offsetX *= decay;
+      offsetZ *= decay;
+      offsetHeading *= decay;
+      race.player.position.x += offsetX;
+      race.player.position.z += offsetZ;
+      race.heading += offsetHeading;
+    }
+    // A short playout delay absorbs bursts. Correct clock drift without rewinding.
+    if (clock < frames[0].elapsed - 0.12) clock = latest.elapsed - playoutDelay;
+    const drift = latest.elapsed - playoutDelay - clock;
+    const rate = Math.max(0.9, Math.min(1.1, 1 + drift * 2));
+    clock = Math.min(clock + dt * rate, latest.elapsed + 0.12);
+    while (frames.length > 1 && frames[1].elapsed <= clock) frames.shift();
+    const [a, b = a] = frames;
+    const fraction = a === b ? 0 : Math.max(0, (clock - a.elapsed) / (b.elapsed - a.elapsed));
+    const ahead = Math.max(0, clock - b.elapsed);
+    race.groupElapsed = Math.max(a.elapsed, clock);
+    for (let index = 0; index < race.traffic.length; index++) {
+      const car = race.traffic[index];
+      const i = index * stride;
+      const dx = b.traffic[i] - a.traffic[i];
+      const ds = b.traffic[i + 1] - a.traffic[i + 1];
+      // Recycled vehicles appear at a new location without crossing the whole street.
+      const t = Math.abs(dx) > 40 || Math.abs(ds) > 40 ? 0 : fraction;
+      car.x = a.traffic[i] + dx * t + b.traffic[i + 3] * ahead;
+      car.distance = a.traffic[i + 1] + ds * t - b.traffic[i + 4] * ahead;
+      car.heading = a.traffic[i + 2] + turnBetween(a.traffic[i + 2], b.traffic[i + 2]) * t;
+    }
+    for (const [id, peer] of race.peers) {
+      const from = a.players.find((driver) => driver.id === id);
+      const to = b.players.find((driver) => driver.id === id);
+      if (!from || !to) continue;
+      peer.x = from.x + (to.x - from.x) * fraction + to.vx * ahead;
+      peer.distance = from.distance + (to.distance - from.distance) * fraction - to.vz * ahead;
+      peer.heading = from.heading + turnBetween(from.heading, to.heading) * fraction;
+    }
+  }
+  return { receive, advance };
+}
+
 export function rankPlayers(players) {
   const category = (p) => (p.finished ? 0 : p.failed || p.disconnected ? 2 : 1);
   return [...players].sort(
     (a, b) =>
       category(a) - category(b) ||
-      (a.finished ? a.result - b.result : b.distance - a.distance) ||
+      (category(a) !== 2 ? b.score - a.score : 0) ||
+      (a.finished ? a.elapsed - b.elapsed : b.distance - a.distance) ||
       a.slot - b.slot,
   );
 }

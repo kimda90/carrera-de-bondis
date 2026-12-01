@@ -1,12 +1,17 @@
+import { CROSS_STREETS } from './map.js';
+
 const GREEN = 22;
 const YELLOW = 3;
 const CYCLE = GREEN + YELLOW + 19;
 
 // Distances increase north. The stop line sits before the pedestrian crossing.
-export const CROSSINGS = [235, 715, 1435, 1795, 2155, 2515, 2875].map(
-  (distance, index) => ({
-    distance,
-    stopLine: distance - 4,
+export const CROSSINGS = CROSS_STREETS.filter(({ name }) => [
+  'Cochabamba', 'Av. Independencia', 'Bartolomé Mitre', 'Av. Corrientes',
+  'Viamonte', 'Marcelo T. de Alvear', 'Juncal',
+].includes(name)).map(
+  ({ distance }, index) => ({
+    distance: distance - 5,
+    stopLine: distance - 9,
     offset: (18 + index * 13) % CYCLE,
   }),
 );
@@ -47,4 +52,11 @@ export function getWalkers(crossing, elapsed) {
       style: (Math.floor(crossing.distance / 120) + index) % 6,
     };
   });
+}
+
+export function queuePosition(stop, index) {
+  return {
+    x: 12.65 + (index % 2) * 0.36,
+    z: -stop.distance - 1.17 + index * 0.56,
+  };
 }
