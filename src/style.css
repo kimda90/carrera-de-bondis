@@ -182,10 +182,18 @@ main {
 }
 .room-controls {
   display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 14px 0;
+}
+.room-setup {
+  flex: 3 1 24rem;
+  min-width: 0;
+  display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 12px 0;
 }
 .room-guide { flex-basis: 100%; color: var(--muted); font-size: 0.9rem; }
 .room-guide strong { margin-right: 6px; color: var(--ink); }
@@ -198,7 +206,7 @@ main {
   background: #262a24;
   font: inherit;
 }
-.room-controls input { width: 9em; max-width: 100%; }
+.room-setup input { width: 9em; max-width: 100%; }
 .room-controls button:hover, #room-chat button:hover { border-color: var(--yellow); }
 .player-name { display: flex; align-items: center; gap: 8px; max-width: 100%; }
 #player-name { width: 11em; min-width: 0; }
@@ -214,8 +222,8 @@ main {
   outline: 2px solid var(--yellow);
   outline-offset: 2px;
 }
-#lobby-chat, #race-chat { position: relative; }
-#lobby-chat.unread::after, #race-chat.unread::after {
+#race-chat { position: relative; }
+#race-chat.unread::after {
   content: '';
   position: absolute;
   top: -3px;
@@ -227,6 +235,21 @@ main {
   background: var(--yellow);
 }
 #room-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.room-controls > #room-chat {
+  flex: 2 1 21rem;
+  height: 13rem;
+  padding: 12px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.room-controls #chat-close { display: none; }
+#race-chat-dialog {
   width: min(28rem, calc(100% - 1.5rem));
   height: min(24rem, calc(100dvh - 1.5rem));
   max-height: calc(100dvh - 1.5rem);
@@ -238,8 +261,8 @@ main {
   background: var(--panel);
   box-shadow: 0 12px 42px #0008;
 }
-#room-chat[open] { display: flex; flex-direction: column; gap: 12px; }
-#room-chat::backdrop { background: #101612b8; }
+#race-chat-dialog #room-chat { height: 100%; }
+#race-chat-dialog::backdrop { background: #101612b8; }
 .chat-heading, #chat-form { display: flex; align-items: center; gap: 8px; }
 .chat-heading { justify-content: space-between; }
 #chat-title { margin: 0; font: 800 italic 1.8rem/1 var(--cond); }

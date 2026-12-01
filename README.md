@@ -23,7 +23,7 @@ También podés manejar con las flechas. Tocá bocina con **H** y pausá con **E
 2. Tus amigos ingresan el código y eligen **Entrar**. Pueden correr entre dos y ocho personas.
 3. Cuando todos hayan cargado el recorrido, elegí **Largar juntos**. La cuenta regresiva aparece en todas las pantallas.
 
-Abrí **Chat de sala** para hablar con los jugadores de tu sala. Quienes se sumen a la sala pueden leer los últimos 40 mensajes. Durante la carrera también podés abrir el chat con **T**. Enviá el mensaje con **Enter** y cerrá el chat con **Esc** para volver a manejar. La carrera sigue mientras escribís.
+En el inicio, escribí en **Chat de sala** después de crear una sala o unirte a una. Presioná **Enter** para enviar el mensaje. Quienes se sumen pueden leer los últimos 40 mensajes. Durante la carrera, presioná **T** o tocá el botón de chat para abrir la misma conversación. Cerrala con **Esc** o **Cerrar** para volver a manejar. La carrera sigue mientras escribís.
 
 Todos ven el mismo tránsito y los colectivos pueden chocar entre sí. Cada jugador tiene su puntaje y su reloj de parada. Entre quienes llegan a Retiro, gana el mayor puntaje. En caso de empate, gana quien haya llegado antes.
 

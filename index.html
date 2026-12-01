@@ -187,21 +187,34 @@
           ></section>
         </div>
       </section>
-      <section class="room-controls" aria-label="Multijugador">
-        <div class="room-guide">
-          <strong>Jugá con amigos</strong>
-          Creá una sala y compartí el código, o ingresá el código de quien te invitó. Usá el chat de sala para hablar durante la carrera.
+      <section id="room-controls" class="room-controls" aria-label="Multijugador">
+        <div class="room-setup">
+          <div class="room-guide">
+            <strong>Jugá con amigos</strong>
+            Creá una sala y compartí el código, o ingresá el código de quien te invitó.
+          </div>
+          <label class="player-name">Tu nombre
+            <input id="player-name" type="text" maxlength="24" placeholder="Opcional" autocomplete="nickname" />
+          </label>
+          <button id="host-room" type="button">Crear sala</button>
+          <input id="room-code" type="text" aria-label="Código de sala" placeholder="Código de sala" autocomplete="off" autocapitalize="none" spellcheck="false" />
+          <button id="join-room" type="button">Entrar</button>
+          <button id="leave-room" type="button" hidden>Salir de la sala</button>
+          <span id="room-status" role="status"></span>
+          <p id="room-roster" hidden></p>
         </div>
-        <label class="player-name">Tu nombre
-          <input id="player-name" type="text" maxlength="24" placeholder="Opcional" autocomplete="nickname" />
-        </label>
-        <button id="host-room" type="button">Crear sala</button>
-        <input id="room-code" type="text" aria-label="Código de sala" placeholder="Código de sala" autocomplete="off" autocapitalize="none" spellcheck="false" />
-        <button id="join-room" type="button">Entrar</button>
-        <button id="lobby-chat" type="button" aria-haspopup="dialog" hidden>Chat de sala</button>
-        <button id="leave-room" type="button" hidden>Salir de la sala</button>
-        <span id="room-status" role="status"></span>
-        <p id="room-roster" hidden></p>
+        <section id="room-chat" aria-labelledby="chat-title">
+          <div class="chat-heading">
+            <h2 id="chat-title">Chat de sala</h2>
+            <button id="chat-close" type="button">Cerrar</button>
+          </div>
+          <p id="chat-empty">Creá una sala o unite a una para chatear.</p>
+          <ol id="chat-log" role="log" aria-label="Mensajes de la sala" aria-relevant="additions"></ol>
+          <form id="chat-form">
+            <input id="chat-input" type="text" maxlength="180" aria-label="Mensaje" placeholder="Escribí un mensaje" autocomplete="off" enterkeyhint="send" disabled />
+            <button id="chat-send" type="submit" disabled>Enviar</button>
+          </form>
+        </section>
       </section>
       <div class="dashboard">
         <section class="dash-card course-card" aria-labelledby="course-title">
@@ -271,18 +284,7 @@
         >
       </footer>
     </main>
-    <dialog id="room-chat" aria-labelledby="chat-title">
-      <div class="chat-heading">
-        <h2 id="chat-title">Chat de sala</h2>
-        <button id="chat-close" type="button">Cerrar</button>
-      </div>
-      <p id="chat-empty">Todavía no hay mensajes.</p>
-      <ol id="chat-log" role="log" aria-label="Mensajes de la sala" aria-relevant="additions"></ol>
-      <form id="chat-form">
-        <input id="chat-input" type="text" maxlength="180" aria-label="Mensaje" placeholder="Escribí un mensaje" autocomplete="off" enterkeyhint="send" />
-        <button id="chat-send" type="submit" disabled>Enviar</button>
-      </form>
-    </dialog>
+    <dialog id="race-chat-dialog" aria-labelledby="chat-title"></dialog>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

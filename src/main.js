@@ -37,6 +37,7 @@ document.querySelectorAll('[data-icon]').forEach((el) => {
 });
 const race = new Race();
 const roomChat = $('room-chat');
+const chatDialog = $('race-chat-dialog');
 let roomCode = '',
   roomMessage = '';
 let round, viewLoading;
@@ -88,8 +89,8 @@ $('player-name').onkeydown = (event) => {
     event.currentTarget.blur();
   }
 };
-$('lobby-chat').onclick = $('race-chat').onclick = openChat;
-$('chat-close').onclick = () => roomChat.close();
+$('race-chat').onclick = openChat;
+$('chat-close').onclick = () => chatDialog.close();
 $('chat-input').oninput = () => {
   $('chat-send').disabled = !$('chat-input').value.trim();
 };
@@ -165,16 +166,16 @@ function showFull() {
 }
 function markChatUnread(unread) {
   const label = unread ? 'Chat de sala · mensajes sin leer' : 'Chat de sala';
-  for (const id of ['lobby-chat', 'race-chat']) {
-    $(id).classList.toggle('unread', unread);
-    $(id).setAttribute('aria-label', label);
-  }
+  $('race-chat').classList.toggle('unread', unread);
+  $('race-chat').setAttribute('aria-label', label);
 }
 function openChat() {
-  if (!multiplayer.connected || roomChat.open) return;
-  clearInputs();
+  if (!multiplayer.connected || chatDialog.open) return;
+  if (round) {
+    clearInputs();
+    chatDialog.showModal();
+  }
   markChatUnread(false);
-  roomChat.showModal();
   $('chat-input').focus();
   $('chat-log').scrollTop = $('chat-log').scrollHeight;
 }
@@ -192,11 +193,12 @@ function updateChat(message) {
   }
   while (log.childElementCount > history.length) log.firstElementChild.remove();
   $('chat-empty').hidden = history.length > 0;
-  if (roomChat.open && (atBottom || message?.id === multiplayer.id)) {
+  const visible = !round || chatDialog.open;
+  if (visible && (atBottom || message?.id === multiplayer.id)) {
     log.scrollTop = log.scrollHeight;
   }
   if (!message) markChatUnread(false);
-  else if (!roomChat.open && message.id !== multiplayer.id) markChatUnread(true);
+  else if (!visible && message.id !== multiplayer.id) markChatUnread(true);
 }
 function refreshLobby() {
   const members = multiplayer.members;
@@ -207,14 +209,17 @@ function refreshLobby() {
       ? `Sala ${roomCode} · ${ready} de ${count} listos`
       : roomMessage;
   $('leave-room').hidden = !roomCode;
-  $('lobby-chat').hidden = $('race-chat').hidden = !multiplayer.connected;
+  $('race-chat').hidden = $('chat-input').disabled = !multiplayer.connected;
+  $('chat-empty').textContent = multiplayer.connected
+    ? 'Todavía no hay mensajes.'
+    : 'Creá una sala o unite a una para chatear.';
   $('room-roster').hidden = !count;
   $('room-roster').textContent = count ? 'Jugadores · ' + members.map((id) => {
     const name = multiplayer.nameFor(id);
     return id === multiplayer.id ? name + ' (vos)' : name;
   }).join(' · ') : '';
   if (!roomCode) {
-    roomChat.close();
+    chatDialog.close();
     $('chat-input').value = '';
     $('chat-send').disabled = true;
   }
@@ -272,8 +277,8 @@ function ensureView() {
 }
 
 function beginGroup(ids) {
-  roomChat.close();
   closeModal();
+  chatDialog.append(roomChat);
   clearInputs();
   cancelAnimationFrame(state.frame);
   race.peers.clear();
@@ -348,7 +353,7 @@ function showGroupFrame(frame) {
 
 function groupResults(players) {
   if (state.modal !== 'results') {
-    roomChat.close();
+    chatDialog.close();
     clearInputs();
     audio.engine(0, false);
     if (race.finished) saveRecord(race.score);
@@ -392,7 +397,8 @@ function groupResults(players) {
 
 function returnToLobby() {
   if (!round) return;
-  roomChat.close();
+  chatDialog.close();
+  $('room-controls').append(roomChat);
   clearInterval(round.timer);
   round = null;
   race.peers.clear();
@@ -400,6 +406,8 @@ function returnToLobby() {
   $('group-position').textContent = '';
   $('pause').setAttribute('aria-label', 'Pausar');
   backToGrid();
+  markChatUnread(false);
+  $('chat-log').scrollTop = $('chat-log').scrollHeight;
   refreshLobby();
 }
 
@@ -515,7 +523,7 @@ function shout(message, negative = false) {
   state.calloutUntil = race.elapsed + 2.4;
 }
 function readInput() {
-  if (round && (document.hidden || state.modal || roomChat.open || race.finished || race.failed))
+  if (round && (document.hidden || state.modal || chatDialog.open || race.finished || race.failed))
     return {};
   const input = {};
   for (const [action, keys] of Object.entries(driveKeys))
@@ -769,7 +777,7 @@ $('full').onclick = async () => {
 };
 document.addEventListener('fullscreenchange', showFull);
 window.addEventListener('keydown', (e) => {
-  if (roomChat.open || e.target instanceof HTMLInputElement) return;
+  if (chatDialog.open || e.target instanceof HTMLInputElement) return;
   if (e.altKey || e.metaKey || e.ctrlKey) return;
   if (state.modal) {
     if (e.key === 'Escape' && !e.repeat) {
