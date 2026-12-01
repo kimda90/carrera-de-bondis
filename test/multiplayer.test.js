@@ -59,7 +59,7 @@ function roomNetwork() {
     }
   }
   function player() {
-    const log = { start: [], frame: [], input: [], gone: [], reset: [] };
+    const log = { start: [], frame: [], input: [], gone: [], reset: [], chat: [] };
     const events = Object.fromEntries(
       Object.entries(log).map(([key, list]) => [
         key,
@@ -70,7 +70,7 @@ function roomNetwork() {
     events.status = (message, code) => Object.assign(log, { message, code });
     return { net: createMultiplayer(events, TestPeer), log };
   }
-  return { player, peers };
+  return { player, peers, TestPeer };
 }
 
 test('a ready room shares one round and accepts only current input from each connected driver', async () => {
@@ -159,4 +159,89 @@ test('a ready room shares one round and accepts only current input from each con
   assert.equal(guest.net.connected, false);
   assert.match(guest.log.message, /anfitrión cerró/);
   assert.equal(guest.log.reset.length, 2);
+});
+
+test('the host assigns names and chat senders from room connections', async () => {
+  const { player, peers } = roomNetwork();
+  const host = player(), guest = player(), third = player();
+  host.net.setName('   Dani\u202e   ');
+  guest.net.setName('  Lau  ');
+  assert.equal(guest.net.sendChat('¿Largamos?'), false);
+  host.net.host();
+  await flush();
+  const code = host.log.code;
+  guest.net.join(code);
+  await flush();
+  assert.equal(host.net.nameFor(guest.net.id), 'Lau');
+  assert.equal(guest.net.nameFor(host.net.id), 'Dani');
+  const uplink = peers.get(guest.net.id).links.get(host.net.id);
+  uplink.send({ type: 'name', id: host.net.id, name: 'Dani' });
+  uplink.send({ type: 'name', name: 'x'.repeat(25) });
+  uplink.send({ type: 'chat', id: host.net.id, name: 'Falso', text: '  Dale  ' });
+  uplink.send({ type: 'chat', text: 'x'.repeat(181) });
+  uplink.send({ type: 'chat', text: {} });
+  await flush();
+  assert.equal(host.net.nameFor(host.net.id), 'Dani');
+  assert.equal(host.net.nameFor(guest.net.id), 'Dani');
+  const message = { id: guest.net.id, name: 'Dani', text: 'Dale' };
+  assert.deepEqual(host.net.messages, [message]);
+  assert.deepEqual(guest.log.chat.at(-1), [message]);
+  assert.equal(guest.net.sendChat(' \u0000 '), false);
+  assert.equal(guest.net.sendChat('<bondi>'), true);
+  await flush();
+  assert.equal(host.net.messages.at(-1).text, '<bondi>');
+  assert.deepEqual(guest.net.messages, host.net.messages);
+  host.net.setName('Marta');
+  guest.net.setName('');
+  await flush();
+  assert.equal(guest.net.nameFor(host.net.id), 'Marta');
+  assert.equal(guest.net.nameFor(guest.net.id), 'Colectivo 2');
+  for (let i = 0; i < 45; i++) host.net.sendChat('Mensaje ' + i);
+  third.net.join(code);
+  await flush();
+  assert.equal(third.net.messages.length, 40);
+  assert.equal(third.net.messages[0].text, 'Mensaje 5');
+  assert.deepEqual(third.net.messages, host.net.messages);
+  assert.deepEqual(third.log.chat, [[]]);
+  assert.equal(third.net.nameFor(third.net.id), 'Colectivo 3');
+  for (const p of [host, guest, third]) p.net.setReady();
+  await flush();
+  host.net.startRace();
+  await flush();
+  guest.net.setName('Lau');
+  await flush();
+  const departed = guest.net.id;
+  guest.net.leave();
+  await flush();
+  assert.equal(third.net.nameFor(departed), 'Lau');
+  assert.equal(third.net.nameFor(third.net.id), 'Colectivo 3');
+  assert.equal(guest.net.messages.length, 0);
+  assert.deepEqual(guest.log.chat.at(-1), []);
+  assert.equal(third.net.sendChat('¡Viva la 60!'), true);
+  await flush();
+  assert.equal(host.net.messages.at(-1).name, 'Colectivo 3');
+  host.net.endRace();
+  await flush();
+  host.net.startRace();
+  await flush();
+  assert.equal(third.net.nameFor(third.net.id), 'Colectivo 2');
+  assert.deepEqual(third.net.messages, host.net.messages);
+  host.net.leave();
+  await flush();
+  assert.equal(third.net.messages.length, 0);
+});
+
+test('clients with the previous protocol receive the update prompt', async () => {
+  const { player, TestPeer } = roomNetwork();
+  const host = player();
+  host.net.host();
+  const legacy = new TestPeer();
+  await flush();
+  const link = legacy.connect(host.net.id, { label: 'carrera-v3' });
+  const packets = [];
+  link.on('data', (packet) => packets.push(packet));
+  await flush();
+  assert.deepEqual(host.net.members, [host.net.id]);
+  assert.equal(link.open, false);
+  assert.match(packets[0].reason, /Actualizá/);
 });

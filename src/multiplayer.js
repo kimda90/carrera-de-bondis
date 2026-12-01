@@ -1,13 +1,29 @@
 import Peer from 'peerjs';
 
 const PREFIX = 'carrera-bondis-v2-';
-const CHANNEL = 'carrera-v3';
+const CHANNEL = 'carrera-v4';
 const KEYS = ['gas', 'brake', 'left', 'right'];
 const MAX_PLAYERS = 8;
+const NAME_LIMIT = 24;
+const CHAT_LIMIT = 180;
+const HISTORY_LIMIT = 40;
+
+function roomText(value, limit) {
+  if (typeof value !== 'string' || value.length > limit) return null;
+  return value.replace(/[\p{Cc}\s\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim();
+}
+
+function validId(id) {
+  return typeof id === 'string' && id.length > 0 && id.length <= 100;
+}
 
 export function createMultiplayer(events, PeerClient = Peer) {
   const links = new Map();
   const ready = new Set();
+  const names = new Map();
+  let localName = '',
+    grid = [],
+    messages = [];
   let peer,
     room = '',
     hosting = false,
@@ -28,8 +44,34 @@ export function createMultiplayer(events, PeerClient = Peer) {
   }
 
   function lobby() {
-    if (hosting) sendAll({ type: 'lobby', ids, ready: [...ready], round });
+    if (hosting) {
+      sendAll({
+        type: 'lobby',
+        ids,
+        names: ids.map((id) => names.get(id) || ''),
+        ready: [...ready],
+        round,
+      });
+    }
     events.lobby();
+  }
+
+  function nameFor(id, slot = (active ? grid : ids).indexOf(id)) {
+    return names.get(id) || (slot >= 0 ? `Colectivo ${slot + 1}` : 'Colectivo');
+  }
+
+  function updateName(id, name) {
+    if ((names.get(id) || '') === name) return;
+    names.set(id, name);
+    lobby();
+  }
+
+  function addChat(id, text) {
+    const message = { id, name: nameFor(id), text };
+    if (hosting) sendAll({ type: 'chat', id, text });
+    messages.push(message);
+    if (messages.length > HISTORY_LIMIT) messages.shift();
+    events.chat?.(message);
   }
 
   function leave(message = 'Sin conexión') {
@@ -38,6 +80,9 @@ export function createMultiplayer(events, PeerClient = Peer) {
     peer = null;
     room = '';
     ids = [];
+    grid = [];
+    names.clear();
+    messages = [];
     ready.clear();
     links.clear();
     hosting = active = false;
@@ -46,12 +91,14 @@ export function createMultiplayer(events, PeerClient = Peer) {
     old?.destroy();
     if (wasActive) events.reset();
     status(typeof message === 'string' ? message : 'Sin conexión');
+    events.chat?.();
     events.lobby();
   }
 
   function begin(number, drivers) {
     round = number;
     active = true;
+    grid = [...drivers];
     sequence = 0;
     lastMask = -1;
     lastInputAt = lastEcho = -Infinity;
@@ -61,12 +108,13 @@ export function createMultiplayer(events, PeerClient = Peer) {
   }
 
   function attach(link, owner) {
-    let lastInput = 0;
+    let lastInput = 0, receivedHistory = false;
     link.on('open', () => {
       if (peer !== owner) return link.close();
       if (!hosting) return;
       let rejection;
       if (link.label !== CHANNEL) rejection = 'Actualizá el juego para unirte';
+      else if (!validId(link.peer)) rejection = 'Identificador de conexión inválido';
       else if (active) rejection = 'La carrera ya empezó';
       else if (ids.length >= MAX_PLAYERS) rejection = 'La sala está llena';
       else if (links.has(link.peer)) rejection = 'Ya estás en la sala';
@@ -77,12 +125,14 @@ export function createMultiplayer(events, PeerClient = Peer) {
       links.set(link.peer, link);
       ids = [...ids, link.peer];
       lobby();
+      link.send({ type: 'history', messages });
     });
     function disconnected() {
       if (peer !== owner || links.get(link.peer) !== link) return;
       links.delete(link.peer);
       if (!hosting) return leave('El anfitrión cerró la sala');
       ids = ids.filter((id) => id !== link.peer);
+      if (!active) names.delete(link.peer);
       ready.delete(link.peer);
       if (active) events.gone(link.peer);
       lobby();
@@ -101,6 +151,16 @@ export function createMultiplayer(events, PeerClient = Peer) {
       )
         return;
       if (hosting) {
+        if (msg.type === 'name') {
+          const name = roomText(msg.name, NAME_LIMIT);
+          if (name !== null) updateName(link.peer, name);
+          return;
+        }
+        if (msg.type === 'chat') {
+          const text = roomText(msg.text, CHAT_LIMIT);
+          if (text) addChat(link.peer, text);
+          return;
+        }
         if (!active && msg.type === 'ready' && !ready.has(link.peer)) {
           ready.add(link.peer);
           lobby();
@@ -139,22 +199,48 @@ export function createMultiplayer(events, PeerClient = Peer) {
         if (
           !Array.isArray(msg.ids) ||
           !Array.isArray(msg.ready) ||
+          !Array.isArray(msg.names) ||
           msg.ids.length > MAX_PLAYERS ||
+          msg.names.length !== msg.ids.length ||
+          msg.ready.length > msg.ids.length ||
+          !msg.names.every(
+            (name) => typeof name === 'string' && roomText(name, NAME_LIMIT) === name,
+          ) ||
           msg.ids[0] !== link.peer ||
           !msg.ids.includes(peer.id) ||
-          !msg.ids.every((id) => typeof id === 'string' && id.length <= 100) ||
+          !msg.ids.every(validId) ||
           new Set(msg.ids).size !== msg.ids.length
         )
           return;
         round = msg.round;
         const previous = ids;
         ids = msg.ids.slice();
+        if (!active) names.clear();
+        ids.forEach((id, i) => names.set(id, msg.names[i]));
         ready.clear();
         for (const id of ids) if (msg.ready.includes(id)) ready.add(id);
-        if (!previous.length) status('Sala conectada');
+        if (!previous.length) {
+          if (localName) link.send({ type: 'name', name: localName });
+          status('Sala conectada');
+        }
         if (active)
           for (const id of previous) if (!ids.includes(id)) events.gone(id);
         events.lobby();
+      } else if (msg.type === 'history' && ids.length && !receivedHistory) {
+        if (!Array.isArray(msg.messages) || msg.messages.length > HISTORY_LIMIT) return;
+        const history = [];
+        for (const item of msg.messages) {
+          const name = roomText(item?.name, NAME_LIMIT);
+          const text = roomText(item?.text, CHAT_LIMIT);
+          if (!validId(item?.id) || !name || !text) return;
+          history.push({ id: item.id, name, text });
+        }
+        messages = history;
+        receivedHistory = true;
+        events.chat?.();
+      } else if (msg.type === 'chat' && ids.includes(msg.id)) {
+        const text = roomText(msg.text, CHAT_LIMIT);
+        if (text) addChat(msg.id, text);
       } else if (
         msg.type === 'start' &&
         !active &&
@@ -203,6 +289,7 @@ export function createMultiplayer(events, PeerClient = Peer) {
       if (peer !== owner) return;
       if (isHost) {
         ids = [owner.id];
+        names.set(owner.id, localName);
         status('Sala lista');
         lobby();
       } else {
@@ -240,6 +327,31 @@ export function createMultiplayer(events, PeerClient = Peer) {
     },
     get members() {
       return ids.slice();
+    },
+    get messages() {
+      return messages.slice();
+    },
+    nameFor,
+    setName(value) {
+      const name = roomText(value, NAME_LIMIT);
+      if (name === null || name === localName) return localName;
+      localName = name;
+      if (peer && ids.includes(peer.id)) {
+        if (hosting) updateName(peer.id, name);
+        else links.get(ids[0])?.send({ type: 'name', name });
+      }
+      return localName;
+    },
+    sendChat(value) {
+      const text = roomText(value, CHAT_LIMIT);
+      if (!text || !ids.length) return false;
+      if (hosting) addChat(peer.id, text);
+      else {
+        const link = links.get(ids[0]);
+        if (!link?.open) return false;
+        link.send({ type: 'chat', text });
+      }
+      return true;
     },
     get readyCount() {
       return ready.size;
@@ -304,6 +416,7 @@ export function createMultiplayer(events, PeerClient = Peer) {
     endRace() {
       if (!hosting || !active) return;
       active = false;
+      for (const id of names.keys()) if (!ids.includes(id)) names.delete(id);
       sendAll({ type: 'reset', round });
       events.reset();
       lobby();

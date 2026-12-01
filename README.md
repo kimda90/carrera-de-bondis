@@ -19,9 +19,11 @@ También podés manejar con las flechas. Tocá bocina con **H** y pausá con **E
 
 ## Cómo correr con amigos
 
-1. Elegí **Crear sala** y compartí el código de seis caracteres.
+1. Escribí tu nombre, elegí **Crear sala** y compartí el código de seis caracteres. El navegador recuerda tu nombre para la próxima partida.
 2. Tus amigos ingresan el código y eligen **Entrar**. Pueden correr entre dos y ocho personas.
 3. Cuando todos hayan cargado el recorrido, elegí **Largar juntos**. La cuenta regresiva aparece en todas las pantallas.
+
+Abrí **Chat de sala** para hablar con los jugadores de tu sala. Quienes se sumen a la sala pueden leer los últimos 40 mensajes. Durante la carrera también podés abrir el chat con **T**. Enviá el mensaje con **Enter** y cerrá el chat con **Esc** para volver a manejar. La carrera sigue mientras escribís.
 
 Todos ven el mismo tránsito y los colectivos pueden chocar entre sí. Cada jugador tiene su puntaje y su reloj de parada. Entre quienes llegan a Retiro, gana el mayor puntaje. En caso de empate, gana quien haya llegado antes.
 
