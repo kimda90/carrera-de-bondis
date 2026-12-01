@@ -248,6 +248,28 @@ main {
   border-radius: 8px;
   background: var(--panel);
 }
+.room-controls > #room-chat:has(#voice-controls:not([hidden])) { height: 17rem; }
+#voice-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+#room-chat #voice-toggle { display: inline-flex; align-items: center; gap: 6px; }
+#voice-toggle svg { width: 17px; height: 17px; }
+#voice-toggle[aria-pressed='true'], #race-voice[aria-pressed='true'] {
+  color: #17221a;
+  background: var(--yellow);
+}
+#voice-message { font-size: .875rem; }
+#race-voice-message {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: max-content;
+  max-width: min(23rem, 82vw);
+  padding: 5px 9px;
+  border-radius: 5px;
+  color: var(--ink);
+  background: #1b201df2;
+  font-size: .875rem;
+}
+#race-voice-message:empty, body:has(#race-chat-dialog[open]) #race-voice-message { display: none; }
 .room-controls #chat-close { display: none; }
 #race-chat-dialog {
   width: min(28rem, calc(100% - 1.5rem));
@@ -778,6 +800,8 @@ body:not([data-mode='grid']) .stage {
   background: #1b201de3;
   border-color: #eeeece87;
 }
+#horn { touch-action: none; user-select: none; }
+#horn.active { color: var(--bg); background: var(--yellow); }
 .distance-box {
   width: clamp(156px, 14vw, 200px);
   padding: 7px;
@@ -1321,6 +1345,7 @@ body[data-mode='loading'] .countdown {
   -webkit-text-stroke: 0;
 }
 .race-tools {
+  position: relative;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: max-content;
@@ -1551,8 +1576,9 @@ body[data-mode='loading'] .countdown {
 }
 
 @media (max-width: 650px) {
-  .race-tools { grid-auto-flow: row; grid-template-columns: repeat(2, 32px); justify-items: end; gap: 5px; }
-  .race-tools:has(#race-chat:not([hidden])) { grid-template-columns: repeat(3, 32px); }
+  .race-tools { grid-auto-flow: row; grid-template-columns: repeat(3, 32px); justify-items: end; gap: 5px; }
+  .race-tools:has(#race-chat:not([hidden])) { grid-template-columns: repeat(4, 32px); }
+  .race-tools:has(#race-voice:not([hidden])) { grid-template-columns: repeat(5, 32px); }
   .score-box { grid-column: 1 / -1; min-width: 89px; padding: 4px 8px; }
   #clock-window, .score-box small, #combo { font-size: .74rem; }
   .distance-box { width: 147px; }

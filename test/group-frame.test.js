@@ -23,8 +23,10 @@ test('a guest sees the shared world and applies its own driver state to the exis
   for (let i = 0; i < 4; i++) host.stepGroup(0.25, keys);
   const guest = new Race();
   const car = guest.traffic[0];
+  const bus = host.traffic.findLast((vehicle) => vehicle.kind === 'bus');
+  bus.passengers = 13;
   const frame = makeFrame(host, 0);
-  assert.equal(frame.traffic.byteLength, 89 * 5 * 4);
+  assert.equal(frame.traffic.byteLength, host.traffic.length * 5 * Float32Array.BYTES_PER_ELEMENT);
   assert.equal(applyFrame(guest, structuredClone(frame), 'guest'), true);
   assert.equal(guest.groupElapsed, host.groupElapsed);
   assert.equal(guest.timeLeft, driver.timeLeft);
@@ -48,7 +50,7 @@ test('a guest sees the shared world and applies its own driver state to the exis
     car.body.velocity.z,
     Math.fround(host.traffic[0].body.velocity.z),
   );
-  assert.equal(guest.traffic.at(-1).passengers, host.traffic.at(-1).passengers);
+  assert.equal(guest.traffic.find((vehicle) => vehicle.id === bus.id).passengers, 13);
   const previousDamage = guest.lastDamage;
   host.stepGroup(0.1, keys);
   applyFrame(guest, structuredClone(makeFrame(host, 0)), 'guest');
@@ -64,12 +66,18 @@ test('an invalid snapshot cannot update a portion of the game', () => {
   host.startGroup(['host', 'guest']);
   const frame = makeFrame(host, 2);
   frame.players[1].x = 5;
+  const oldFleet = frame.traffic.slice(0, 89 * 5 * Float32Array.BYTES_PER_ELEMENT);
+  assert.equal(applyFrame(guest, { ...frame, traffic: oldFleet }, 'guest'), false);
+  assert.equal(guest.x, 0);
   new Float32Array(frame.traffic)[0] = NaN;
   assert.equal(applyFrame(guest, frame, 'guest'), false);
   assert.equal(guest.x, 0);
   const invalidScore = makeFrame(host, 2);
   invalidScore.players[1].lastScore = { elapsed: 0, label: 'Choque', points: Infinity };
   assert.equal(applyFrame(guest, invalidScore, 'guest'), false);
+  const invalidService = makeFrame(host, 2);
+  invalidService.players[1].lastService = { elapsed: 4, boarded: '2', alighted: 1, complete: true };
+  assert.equal(applyFrame(guest, invalidService, 'guest'), false);
   assert.equal(applyFrame(guest, makeFrame(host, 2), 'absent'), false);
 });
 
@@ -129,6 +137,39 @@ test('traffic and rivals move between delayed and burst snapshots without moving
   assert.ok(guest.groupElapsed >= 2.4 - 0.12);
 });
 
+test('a guest sees a side-street car move between snapshots and wrap at the map edge', () => {
+  const host = new Race(() => 0.25), guest = new Race(() => 0.75);
+  host.startGroup(['host', 'guest']);
+  const car = host.traffic.find((vehicle) => vehicle.id > 88);
+  assert.ok(car, 'side-street traffic follows the original fleet');
+  const remote = guest.traffic.find((vehicle) => vehicle.id === car.id);
+  const direction = car.direction;
+  const start = 139;
+  car.x = car.body.position.x = direction * start;
+  car.body.velocity.x = direction * 12;
+  const playback = createFramePlayback(guest, 'guest');
+  assert.equal(playback.receive(makeFrame(host, 0)), true);
+  assert.equal(remote.distance, Math.fround(car.distance));
+  assert.equal(remote.heading, Math.fround(car.heading));
+  assert.equal(remote.body.velocity.x, direction * 12);
+
+  let nextX = start, sawInterpolatedX = false, sawWrappedX = false;
+  for (let tick = 1; tick <= 75; tick++) {
+    host.stepGroup(1 / 60);
+    if (tick % 6 === 0) {
+      if (tick === 6) nextX = direction * car.x;
+      assert.equal(playback.receive(makeFrame(host, 0)), true);
+    }
+    playback.advance(1 / 60, {});
+    const x = direction * remote.x;
+    if (x > start && x < nextX) sawInterpolatedX = true;
+    if (x < 0) sawWrappedX = true;
+    assert.ok(Math.abs(x) > 110, `car crossed the intersection during its wrap at x=${x}`);
+  }
+  assert.ok(sawInterpolatedX, 'the guest rendered motion between the first two host positions');
+  assert.ok(sawWrappedX, 'the guest rendered the car on the opposite edge');
+});
+
 test('guest input moves its bus before acknowledgement and authority corrects the pose after a network gap', () => {
   const server = new Race(), guest = new Race();
   server.startGroup(['host', 'guest']);
@@ -152,6 +193,22 @@ test('guest input moves its bus before acknowledgement and authority corrects th
   assert.equal(guest.distance, 80);
 });
 
+test('guest prediction keeps a held service brake parked and reverses on a fresh press', () => {
+  const host = new Race(), guest = new Race();
+  host.startGroup(['host', 'guest']);
+  const driver = host.drivers.get('guest');
+  driver.player.position.set(9, 1.44, -450);
+  driver.stopIndex = 1;
+  driver.holdAtStop = true;
+  const playback = createFramePlayback(guest, 'guest');
+  playback.receive(makeFrame(host, 0));
+  playback.advance(0.1, { brake: true });
+  assert.equal(guest.distance, 450);
+  playback.advance(1 / 60, {});
+  playback.advance(0.1, { brake: true });
+  assert.ok(guest.distance < 450 && guest.player.velocity.z > 0);
+});
+
 test('a collision after missing snapshots corrects guest movement and applies the host penalty once', () => {
   const host = new Race(), guest = new Race();
   host.startGroup(['host', 'guest']);
@@ -172,7 +229,7 @@ test('a collision after missing snapshots corrects guest movement and applies th
       playback.receive(makeFrame(host, 0), 0.15);
     }
     if (!i) assert.equal(guest.distance, before);
-    playback.advance(1 / 60, { brake: true });
+    playback.advance(1 / 60, {});
   }
   assert.ok(Math.abs(guest.distance - 22) < 0.05);
   assert.equal(guest.score, -75);

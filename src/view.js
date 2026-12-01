@@ -3,8 +3,9 @@ import { createBus, createCarFleet, poseBus } from './vehicles.js';
 import { STOPS } from './race.js';
 import { createWorld } from './world.js';
 import { ROAD_LIMITS } from './map.js';
+import { BUS_NAME_HEIGHT, busNameOpacity, createBusNameImage } from './bus-name.js';
 
-export function createView(container, race) {
+export function createView(container, race, getPlayerName = () => '') {
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     powerPreference: 'high-performance',
@@ -22,6 +23,7 @@ export function createView(container, race) {
   const camera = new THREE.PerspectiveCamera(57, 1, 0.2, 1000);
   const bus = createBus();
   const rivals = new Map();
+  const nameplates = new Map();
   let rivalTemplate;
   bus.rotation.order = 'YXZ';
   scene.add(bus);
@@ -43,10 +45,46 @@ export function createView(container, race) {
   let lastDistance = race.distance;
   let baseFov = 57;
   let trailingDistance = 11.6;
+  let viewportHeight = 1;
+
+  function removeNameplate(model) {
+    const plate = nameplates.get(model);
+    if (!plate) return;
+    model.remove(plate);
+    plate.material.map.dispose();
+    plate.material.dispose();
+    nameplates.delete(model);
+  }
+
+  function updateNameplate(model, name, scale) {
+    let plate = nameplates.get(model);
+    if (plate && plate.name !== name) {
+      removeNameplate(model);
+      plate = undefined;
+    }
+    if (!name) return;
+    if (!plate) {
+      const texture = new THREE.CanvasTexture(createBusNameImage(name));
+      texture.colorSpace = THREE.SRGBColorSpace;
+      plate = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: texture, sizeAttenuation: false, depthWrite: false, fog: false,
+      }));
+      plate.name = name;
+      plate.center.set(0.5, 0);
+      plate.position.y = BUS_NAME_HEIGHT;
+      plate.frustumCulled = false;
+      model.add(plate);
+      nameplates.set(model, plate);
+    }
+    plate.material.opacity = busNameOpacity(model.position.distanceTo(camera.position));
+    const { width, height } = plate.material.map.image;
+    plate.scale.set(width * scale, height * scale, 1);
+  }
 
   function resize() {
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
+    viewportHeight = height;
     camera.aspect = width / height;
     const portrait = camera.aspect < 0.9;
     baseFov = portrait ? 68 : 57;
@@ -72,6 +110,7 @@ export function createView(container, race) {
     poseBus(bus, race, stop, elapsed);
     for (const [id, model] of rivals) {
       if (race.peers?.has(id)) continue;
+      removeNameplate(model);
       scene.remove(model);
       rivals.delete(id);
     }
@@ -137,6 +176,11 @@ export function createView(container, race) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
+    // Each texture uses two image pixels per CSS pixel.
+    const nameScale = 1 / (viewportHeight * camera.projectionMatrix.elements[5]);
+    updateNameplate(bus, getPlayerName(), nameScale);
+    for (const [id, model] of rivals)
+      updateNameplate(model, getPlayerName(id), nameScale);
     updateCars(distance, elapsed, camera);
     renderer.render(scene, camera);
     lastDistance = distance;

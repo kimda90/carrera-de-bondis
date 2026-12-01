@@ -1,4 +1,5 @@
 import { STOPS, TRACK_LENGTH } from './race.js';
+import { BUS_NAME_HEIGHT, busNameOpacity, createBusNameImage } from './bus-name.js';
 import { CROSSINGS, getSignal, getWalkers } from './transit.js';
 import { AVENUES, CROSS_STREETS, OBELISCO, PLAZA, PLAZA_ROADS, ROAD_LIMITS, ROAD_PROPS } from './map.js';
 import {
@@ -24,6 +25,12 @@ const shops = [
   'BAR CENTRAL',
   'PANADERÍA',
 ];
+const facadeWidth = 19.3;
+
+function clearOfCrossStreet(distance, halfWidth) {
+  return !CROSS_STREETS.some((street) =>
+    Math.abs(street.distance - distance) < 7.5 + halfWidth);
+}
 
 function paintBuilding(index) {
   const floors = 2 + ((index * 7) % 4);
@@ -64,7 +71,7 @@ function paintBuilding(index) {
   return { image, height: 4.2 + 2.85 * floors };
 }
 
-export function createFallbackView(container, race) {
+export function createFallbackView(container, race, getPlayerName = () => '') {
   const canvas = document.createElement('canvas');
   canvas.setAttribute(
     'aria-label',
@@ -75,6 +82,19 @@ export function createFallbackView(container, race) {
   container.replaceChildren(canvas);
   const buildings = facades.map((_, i) => paintBuilding(i));
   const skins = new Map();
+  const nameplates = new Map();
+  function playerNameImage(id, name) {
+    if (!name) {
+      nameplates.delete(id);
+      return;
+    }
+    let plate = nameplates.get(id);
+    if (plate?.name !== name) {
+      plate = { name, image: createBusNameImage(name) };
+      nameplates.set(id, plate);
+    }
+    return plate.image;
+  }
   const cacheLivery = (key, livery) =>
     skins.set(key, {
       body: livery.body,
@@ -221,7 +241,7 @@ export function createFallbackView(container, race) {
     for (const street of CROSS_STREETS) {
       const s = street.distance;
       if (s < visibleStart - 8 || s > end + 8) continue;
-      strip(-125, 125, s - 7.5, s + 7.5, asphalt);
+      strip(-160, 160, s - 7.5, s + 7.5, asphalt);
       for (const { x, width: w } of AVENUES)
         for (let dx = -w / 2 + 0.6; dx < w / 2; dx += 1.12)
           strip(x + dx, x + dx + 0.54, s - 6.5, s - 3.7, '#eeeade');
@@ -278,7 +298,6 @@ export function createFallbackView(container, race) {
     const x = side > 0 ? ROAD_LIMITS.max + 1 : ROAD_LIMITS.min - 1;
     const farX = x + 10 * side;
     const { image, height: h } = buildings[index];
-    const widthM = 19.3;
     if (depth(x, s) > 0.45) {
       texture(image, (u, v) =>
         project(Math.min(x, farX) + 10 * u, h * (1 - v), s),
@@ -294,7 +313,7 @@ export function createFallbackView(container, race) {
       );
     }
     texture(image, (u, v) =>
-      project(x, h * (1 - v), s + (side > 0 ? 1 - u : u) * widthM),
+      project(x, h * (1 - v), s + (side > 0 ? 1 - u : u) * facadeWidth),
     );
   }
   function tree(x, s, seed) {
@@ -414,6 +433,8 @@ export function createFallbackView(container, race) {
         vehicle.distance + s * cos + x * sin,
       );
     const side = (eyeX - vehicle.x) * cos + (eyeS - vehicle.distance) * sin > 0 ? 1 : -1;
+    const end = (eyeS - vehicle.distance) * cos - (eyeX - vehicle.x) * sin > 0 ? 1 : -1;
+    const headlights = end === 1;
     const body = '#' + vehicle.color.toString(16).padStart(6, '0');
     const plate = (pts, color) =>
       polygon(
@@ -447,14 +468,14 @@ export function createFallbackView(container, race) {
         ],
         paint,
       );
-      rectangle(-w, w, 0.25, h, -len, paint);
-      rectangle(-w, w, h * 0.39, h * 0.5, -len - 0.01, trim);
+      rectangle(-w, w, 0.25, headlights ? h - 0.2 : h, end * len, paint);
+      rectangle(-w, w, h * 0.39, h * 0.5, end * (len + 0.01), trim);
       rectangle(
         -w * 0.76,
         w * 0.76,
         h * 0.58,
         h * 0.89,
-        -len - 0.015,
+        end * (len + 0.015),
         '#435c6b',
       );
       plate(
@@ -507,10 +528,11 @@ export function createFallbackView(container, race) {
         lit ? '#47515c' : beacon,
       );
       for (const x of [-w * 0.88, w * 0.88])
-        rectangle(x - 0.08, x + 0.08, 0.42, 0.64, -len - 0.02, '#ff765e');
+        rectangle(x - 0.08, x + 0.08, 0.42, 0.64, end * (len + 0.02),
+          headlights ? '#fff0bc' : '#ff765e');
       const [tx, ty] = p(0, h * 0.55, -len - 0.03);
       const scale = focal / Math.max(1, depth(vehicle.x, vehicle.distance - len));
-      if (scale > 6) {
+      if (!headlights && scale > 6) {
         ctx.font = 'bold ' + Math.max(4, scale * 0.2) + 'px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -526,10 +548,10 @@ export function createFallbackView(container, race) {
     }
     plate(
       [
-        [-1.04, 0.24, -2.08],
-        [1.04, 0.24, -2.08],
-        [1.04, 0.86, -2.08],
-        [-1.04, 0.86, -2.08],
+        [-1.04, 0.24, end * 2.08],
+        [1.04, 0.24, end * 2.08],
+        [1.04, 0.86, end * 2.08],
+        [-1.04, 0.86, end * 2.08],
       ],
       body,
     );
@@ -553,10 +575,10 @@ export function createFallbackView(container, race) {
     );
     plate(
       [
-        [-1, 0.86, -1.65],
-        [1, 0.86, -1.65],
-        [0.79, 1.5, -1],
-        [-0.79, 1.5, -1],
+        [-1, 0.86, end * (headlights ? 1.8 : 1.65)],
+        [1, 0.86, end * (headlights ? 1.8 : 1.65)],
+        [0.79, 1.5, end],
+        [-0.79, 1.5, end],
       ],
       '#4b6871',
     );
@@ -572,24 +594,24 @@ export function createFallbackView(container, race) {
     for (const sign of [-1, 1])
       plate(
         [
-          [sign * 0.96, 0.54, -2.09],
-          [sign * 0.57, 0.54, -2.09],
-          [sign * 0.57, 0.7, -2.09],
-          [sign * 0.96, 0.7, -2.09],
+          [sign * 0.96, 0.54, end * 2.09],
+          [sign * 0.57, 0.54, end * 2.09],
+          [sign * 0.57, 0.7, end * 2.09],
+          [sign * 0.96, 0.7, end * 2.09],
         ],
-        '#ee725b',
+        headlights ? '#fff0bc' : '#ee725b',
       );
     plate(
       [
-        [-0.93, 0.26, -2.09],
-        [0.93, 0.26, -2.09],
-        [0.93, 0.38, -2.09],
-        [-0.93, 0.38, -2.09],
+        [-0.93, 0.26, end * 2.09],
+        [0.93, 0.26, end * 2.09],
+        [0.93, 0.38, end * 2.09],
+        [-0.93, 0.38, end * 2.09],
       ],
       '#424a4b',
     );
   }
-  function bus(v, skin = v) {
+  function bus(v, skin = v, nameImage) {
     const { sides, rear, body } = skins.get(skin);
     const a = v.heading,
       sin = Math.sin(a),
@@ -698,15 +720,13 @@ export function createFallbackView(container, race) {
       ],
       '#e3d0aa',
     );
-    paint(
-      [
-        [-1.02, 3.12, -3.78],
-        [1.02, 3.12, -3.78],
-        [1.02, 3.12, 3.67],
-        [-1.02, 3.12, 3.67],
-      ],
-      '#f2e3c0',
-    );
+    const roof = [
+      p(-1.02, 3.12, -3.78),
+      p(1.02, 3.12, -3.78),
+      p(1.02, 3.12, 3.67),
+      p(-1.02, 3.12, 3.67),
+    ];
+    polygon(roof, '#f2e3c0');
     for (const s of [-1.8, 0.6, 2.6])
       paint(
         [
@@ -743,6 +763,22 @@ export function createFallbackView(container, race) {
       ],
       '#bed0c7',
     );
+    if (
+      !nameImage ||
+      depth(v.x, v.distance) <= 0.55 ||
+      roof.every(([x]) => x < 0) ||
+      roof.every(([x]) => x > width) ||
+      roof.every(([, y]) => y > height)
+    ) return;
+    const [x, y] = p(0, BUS_NAME_HEIGHT, 0);
+    const w = nameImage.width / 2;
+    const h = nameImage.height / 2;
+    ctx.save();
+    ctx.globalAlpha = busNameOpacity(
+      Math.hypot(v.x - eyeX, v.distance - eyeS, BUS_NAME_HEIGHT - 5.1),
+    );
+    ctx.drawImage(nameImage, x - w / 2, y - h, w, h);
+    ctx.restore();
   }
   function person(x, s, index, stride = 0, lift = 0) {
     const p = (offset, y) => project(x + offset, y + lift, s);
@@ -991,10 +1027,11 @@ export function createFallbackView(container, race) {
         const start = s + (side > 0 ? 0 : 6);
         const x = side > 0 ? ROAD_LIMITS.max + 1 : ROAD_LIMITS.min - 1;
         const diagonalDistance = side > 0 ? 1745 : 1843;
-        if (!CROSS_STREETS.some((street) => Math.abs(street.distance - start - 9.6) < 13) &&
+        if (clearOfCrossStreet(start + facadeWidth / 2, facadeWidth / 2) &&
             Math.abs(start + 9.6 - diagonalDistance) > 16)
           add(start + 9.6, () => building(start, side, (((i * 5 + side * 2) % 6) + 6) % 6), x);
-        if (Math.abs(s - OBELISCO.distance) > 55 && !STOPS.some((stop) => Math.abs(stop.distance - s - 9) < 14)) {
+        if (clearOfCrossStreet(s + 9, 0.5) && Math.abs(s - OBELISCO.distance) > 55 &&
+            !STOPS.some((stop) => Math.abs(stop.distance - s - 9) < 14)) {
           const treeX = side > 0 ? 15.5 : -17;
           add(s + 9, () => tree(treeX, s + 9, i + side), treeX);
         }
@@ -1035,12 +1072,17 @@ export function createFallbackView(container, race) {
         }, v.x);
       else add(v.distance - v.halfLength, () => car(v), v.x);
     }
-    race.peers?.forEach((v) => {
+    for (const id of nameplates.keys()) {
+      if (id !== undefined && !race.peers?.has(id)) nameplates.delete(id);
+    }
+    race.peers?.forEach((v, id) => {
       if (!skins.has('rival')) cacheLivery('rival', busLivery(0x25d9df, 1));
-      add(v.distance - 4.1, () => bus(v, 'rival'), v.x);
+      const nameImage = playerNameImage(id, getPlayerName(id));
+      add(v.distance - 4.1, () => bus(v, 'rival', nameImage), v.x);
     });
+    const nameImage = playerNameImage(undefined, getPlayerName());
     add(race.distance - 4.1, () => {
-      bus(race);
+      bus(race, race, nameImage);
       if (race.boarding) transfer(race);
     }, race.x);
     objects.sort((a, b) => b[0] - a[0]);

@@ -1,5 +1,5 @@
 import { Body, Box, SAPBroadphase, Vec3, World } from 'cannon-es';
-import { AVENUES, ROAD_LIMITS, ROAD_PROPS, isOnRoute } from './map.js';
+import { AVENUES, CROSS_STREETS, ROAD_LIMITS, ROAD_PROPS, isOnRoute } from './map.js';
 import { CROSSINGS, getSignal, getWalkers, queuePosition } from './transit.js';
 
 export const TRACK_LENGTH = 3000;
@@ -28,11 +28,24 @@ const ROAD_LANES = [
   ...AVENUES.slice(1).map(({ x }) => [x - 2.3, x + 2.3]),
 ];
 const LANES = ROAD_LANES.flat();
+const SIGNAL_STREETS = CROSSINGS.map(crossing => crossing.distance + 5);
+const CROSS_STREET_CENTERS = [
+  ...SIGNAL_STREETS,
+  ...CROSS_STREETS.map(street => street.distance).filter(distance =>
+    distance > 16 && distance < TRACK_LENGTH - 16 &&
+    STOPS.every(stop => Math.abs(stop.distance - distance) > 16) &&
+    !SIGNAL_STREETS.includes(distance)),
+];
+const THROUGH_TRAFFIC_ROADS = [0, 1, 0, 2, 0, 3, 0, 0];
 const COLORS = [
   0x242b34, 0x82bcb3, 0xd46b47, 0xf0dfb6, 0x90a6bd, 0xd88a55, 0x758d95,
   0xd5c8a9,
 ];
 const BUS_COLORS = [0xc54f3b, 0x4b719d, 0x52836b, 0x936c9a];
+// Traffic snapshots keep through cars, signalized cross cars, and buses in their original slots.
+const THROUGH_CAR_COUNT = 71;
+const FIRST_BUS = THROUGH_CAR_COUNT + 2 * CROSSINGS.length;
+const FIRST_UNSIGNALIZED_CAR = FIRST_BUS + BUS_COLORS.length;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
 const EMPTY_MASS = 4800;
@@ -89,6 +102,19 @@ function firstAhead(lane, distance) {
     else high = middle;
   }
   return low;
+}
+
+function insertionGap(car, other) {
+  if (other.cross < 0) {
+    return Math.abs(other.x - car.lane) < 2.7 ? car.halfLength + other.halfLength + 3.4 : 0;
+  }
+  const road = AVENUES[car.road];
+  const entry = (other.x - road.x) * other.direction + road.width / 2 + other.halfLength;
+  const remaining = (car.lane - other.x) * other.direction + car.halfWidth + other.halfLength + 1;
+  if (entry < -1 || remaining <= 0) return 0;
+  // A car already crossing cannot yield to traffic inserted in its path.
+  const clearTime = remaining / Math.max(3, other.body.velocity.x * other.direction) + 0.8;
+  return car.halfLength + other.halfWidth + car.cruise * clearTime;
 }
 
 class Driver {
@@ -165,6 +191,7 @@ class Driver {
     this.serviceHistory = serviceHistory.slice();
     this.arrival = null;
     this.lateCharged = false;
+    this.holdAtStop = false;
     this.offRoute = !isOnRoute(x);
     this.encounters.clear();
     this.disconnected = false;
@@ -254,7 +281,9 @@ class Driver {
         TOP_SPEED,
         forward + ((14.5 - 0.11 * forward) * TICK) / load,
       );
-    if (input.gas && input.brake && forward <= 0.1)
+    // A brake held through passenger service stays parked after the doors close.
+    this.holdAtStop = Boolean(input.brake && (this.boarding || this.holdAtStop));
+    if (input.brake && forward <= 0 && !this.holdAtStop && !this.inStopBay)
       speed = Math.max(-6, forward - (5 * TICK) / load);
     // The rear axle follows the curve. Its rotation gives the bus center a lateral speed.
     const targetSide = -REAR_AXLE * this.yawRate;
@@ -497,13 +526,14 @@ class Driver {
     }
     const delta = this.distance - stop.distance;
     const atCurb = this.inStopBay;
-    if (delta > 13 || (this.boarding && (input.gas || !atCurb))) {
+    const departing = input.gas && !input.brake;
+    if (delta > 13 || (this.boarding && (departing || !atCurb))) {
       this.missedStop = delta > 13;
       this.finishService();
       return;
     }
     if (!this.boarding) {
-      if (!atCurb || this.speed > 0.6 || input.gas) return;
+      if (!atCurb || this.speed > 0.6 || departing) return;
       this.boarding = true;
       if (this.lateCharged) this.arrival = 'late';
       else if (this.timeLeft > ON_TIME_WINDOW) {
@@ -591,15 +621,19 @@ export class Race extends Driver {
       }),
     );
     this.lanes = LANES.map(() => []);
-    this.traffic = Array.from({ length: 89 }, (_, id) => {
-      const isBus = id >= 85,
-        style = isBus ? id - 85 : id % 3;
+    const count = FIRST_UNSIGNALIZED_CAR + CROSS_STREET_CENTERS.length - CROSSINGS.length;
+    this.traffic = Array.from({ length: count }, (_, id) => {
+      const isBus = id >= FIRST_BUS && id < FIRST_UNSIGNALIZED_CAR,
+        style = isBus ? id - FIRST_BUS : id % 3;
+      let cross = -1;
+      if (id >= FIRST_UNSIGNALIZED_CAR) cross = CROSSINGS.length + id - FIRST_UNSIGNALIZED_CAR;
+      else if (id >= THROUGH_CAR_COUNT && !isBus) cross = (id - THROUGH_CAR_COUNT) % CROSSINGS.length;
       const laneIndex = (id * 3 + 3) % 5;
-      const road = id < 71 && id % 4 === 1 ? 1 + (Math.floor(id / 4) % 3) : 0;
+      const road = id < THROUGH_CAR_COUNT ? THROUGH_TRAFFIC_ROADS[id % THROUGH_TRAFFIC_ROADS.length] : 0;
       const lanes = ROAD_LANES[road];
       const lane = isBus ? 4.65 : lanes[laneIndex % lanes.length];
       const service =
-        !isBus && id % 14 === 2
+        id < FIRST_BUS && id % 14 === 2
           ? ['police', 'ambulance', 'fire'][Math.floor(id / 14) % 3]
           : null;
       const [halfWidth, halfHeight, halfLength, mass] = isBus
@@ -617,7 +651,7 @@ export class Race extends Driver {
       this.world.addBody(body);
       return {
         id,
-        cross: id >= 71 && !isBus ? (id - 71) % CROSSINGS.length : -1,
+        cross,
         kind: isBus ? 'bus' : 'car',
         style,
         service,
@@ -630,6 +664,7 @@ export class Race extends Driver {
         halfLength,
         start: isBus
           ? [67, 184, 308, 353][style]
+          : road ? 20 + (road - 1) * 12 + Math.floor(id / THROUGH_TRAFFIC_ROADS.length) * 78
           : 25 +
             Math.floor(id / 15) * 140 +
             Math.floor((id % 15) / 5) * 11 +
@@ -672,7 +707,7 @@ export class Race extends Driver {
     const placed = [];
     for (const car of this.traffic) {
       if (car.cross >= 0) {
-        this.resetCrossCar(car);
+        this.resetCrossCar(car, true);
         continue;
       }
       this.placeVehicle(car, this.distance + car.start, placed, 1);
@@ -752,17 +787,10 @@ export class Race extends Driver {
         candidate = player.distance + direction * (car.halfLength + 7.5);
         continue;
       }
-      const obstacle = occupied.find(
-        (other) =>
-          other !== car &&
-          Math.abs(other.x - car.lane) < 2.7 &&
-          Math.abs(other.distance - candidate) <
-            car.halfLength + other.halfLength + 3.4,
-      );
+      const obstacle = occupied.find(other =>
+        other !== car && Math.abs(other.distance - candidate) < insertionGap(car, other));
       if (!obstacle) break;
-      candidate =
-        obstacle.distance +
-        direction * (car.halfLength + obstacle.halfLength + 3.7);
+      candidate = obstacle.distance + direction * (insertionGap(car, obstacle) + 0.3);
     }
     car.changeIn = 2 + this.random() * 5;
     car.distance = candidate;
@@ -825,33 +853,71 @@ export class Race extends Driver {
     car.body.aabbNeedsUpdate = true;
   }
 
-  resetCrossCar(car) {
-    const direction = car.id < 78 ? 1 : -1;
-    car.x = -direction * 88;
-    car.distance = CROSSINGS[car.cross].distance + (direction > 0 ? 6 : 10);
-    car.heading = (-direction * Math.PI) / 2;
+  resetCrossCar(car, initial = false) {
+    const signal = car.cross < CROSSINGS.length;
+    const eastbound = signal ? car.id - THROUGH_CAR_COUNT < CROSSINGS.length : car.cross % 2 === 1;
+    const dir = eastbound ? 1 : -1;
+    car.direction = dir;
+    car.crossLane = CROSS_STREET_CENTERS[car.cross] + (signal ? (dir > 0 ? 1 : 5) : -dir * 3.75);
+    car.cruise = signal ? 10 : 8 + ((car.id * 7) % 11) * 0.65;
+    car.x = -dir * 145;
+    if (initial) {
+      if (signal) car.x = dir > 0 ? [-44, -18, -65.8][car.cross % 3] : [36, 18][car.cross % 2];
+      else car.x = [-44, 16, -18, 36, -65.8][car.cross % 5];
+    }
+    car.distance = car.crossLane;
+    car.heading = (-dir * Math.PI) / 2;
     car.body.collisionFilterMask = 1;
     car.body.position.set(car.x, car.halfHeight, -car.distance);
     car.body.quaternion.setFromEuler(0, car.heading, 0);
-    car.body.velocity.setZero();
+    let speed = initial ? 2.5 + (car.id % 4) * 0.6 : car.cruise;
+    if (initial && signal) speed = Math.min(speed, (-17 - dir * car.x) * 1.2);
+    car.body.velocity.set(dir * speed, 0, 0);
     car.body.angularVelocity.setZero();
     car.body.aabbNeedsUpdate = true;
+  }
+
+  crossStreetSpeed(car, drivers) {
+    const dir = car.direction;
+    const speed = Math.max(0, car.body.velocity.x * dir);
+    let wanted = car.cruise;
+    for (const road of AVENUES) {
+      const gap = (road.x - car.x) * dir - road.width / 2 - car.halfLength - 1;
+      if (gap < -0.3 || gap > car.cruise * car.cruise / 14 + 4) continue;
+      // Wait at the edge until the car can clear every lane on this carriageway.
+      const conflicts = (x, distance, body, halfWidth, halfLength) => {
+        if (Math.abs(x - road.x) > road.width / 2 + halfWidth) return false;
+        const ahead = (x - car.x) * dir + car.halfLength + halfWidth;
+        const timeToClear = ahead / ((speed + car.cruise) / 2) + 0.8;
+        const offset = car.crossLane - distance;
+        const clearance = halfLength + car.halfWidth + 1.4;
+        const travel = -body.velocity.z * timeToClear;
+        return offset >= Math.min(0, travel) - clearance &&
+          offset <= Math.max(0, travel) + clearance;
+      };
+      if (drivers.some(d => conflicts(d.x, d.distance, d.player, 1.28, 3.8)) ||
+          this.trafficOrder.some(v => conflicts(v.x, v.distance, v.body, v.halfWidth, v.halfLength))) {
+        const room = Math.max(0, gap);
+        wanted = Math.min(wanted, Math.sqrt(12 * room), room * 1.4);
+      }
+    }
+    return wanted;
   }
 
   moveTraffic(drivers) {
     for (const car of this.traffic) {
       if (car.cross < 0) continue;
-      const dir = car.id < 78 ? 1 : -1;
-      const progress = car.x * dir;
+      const dir = car.direction;
       const signal = this.signals[car.cross];
-      const go = signal.phase === 'red' && signal.secondsLeft > 6;
-      const gap = -17 - progress;
-      const speed =
-        go || gap < -0.4 ? 10 : Math.min(10, Math.max(0, gap) * 1.2);
+      let speed = this.crossStreetSpeed(car, drivers);
+      if (signal) {
+        const gap = -17 - car.x * dir;
+        if (gap >= -0.4 && (signal.phase !== 'red' || signal.secondsLeft <= 6))
+          speed = Math.min(speed, Math.max(0, gap) * 1.2);
+      }
       const velocity = car.body.velocity;
       velocity.x += clamp(dir * speed - velocity.x, -7 * TICK, 7 * TICK);
-      const lane = CROSSINGS[car.cross].distance + (dir > 0 ? 6 : 10);
-      velocity.z += clamp(car.distance - lane - velocity.z, -4, 4) * TICK;
+      velocity.z += clamp(car.distance - car.crossLane - velocity.z, -4, 4) * TICK;
       const angle = (-dir * Math.PI) / 2 - car.heading;
       car.body.angularVelocity.y +=
         (Math.sin(angle) * 6 - 3 * car.body.angularVelocity.y) * TICK;
@@ -878,15 +944,13 @@ export class Race extends Driver {
         const lanes = ROAD_LANES[car.road];
         const index = lanes.indexOf(car.lane);
         const lane = lanes[index + (this.random() < 0.5 ? -1 : 1)];
+        const blocksMerge = (x, distance, zSpeed) =>
+          Math.abs(x - lane) < 2.7 &&
+          Math.abs(distance - car.distance) < 10 + Math.abs(body.velocity.z - zSpeed);
         if (
           lane !== undefined &&
-          !this.trafficOrder.some(
-            (other) =>
-              other !== car &&
-              Math.abs(other.x - lane) < 2.7 &&
-              Math.abs(other.distance - car.distance) <
-                10 + Math.abs(body.velocity.z - other.body.velocity.z),
-          )
+          !this.trafficOrder.some(other => other !== car && blocksMerge(other.x, other.distance, other.body.velocity.z)) &&
+          !drivers.some(driver => blocksMerge(driver.x, driver.distance, driver.player.velocity.z))
         )
           car.lane = lane;
         targetX = car.lane;
@@ -1068,7 +1132,7 @@ export class Race extends Driver {
         car.distance = -car.body.position.z;
         car.heading = headingOf(car.body);
         if (car.cross >= 0) {
-          if (car.x * (car.id < 78 ? 1 : -1) > 90) this.resetCrossCar(car);
+          if (car.x * car.direction > 145) this.resetCrossCar(car);
           continue;
         }
         if (car.distance < last - 68)

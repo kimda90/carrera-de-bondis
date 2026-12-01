@@ -506,7 +506,7 @@ export function createWorld(scene) {
   const obelisco = createObelisco();
   scene.add(obelisco);
   const asphalt = makeAsphalt();
-  const roadGeo = new THREE.PlaneGeometry(250, 1).rotateX(-Math.PI / 2);
+  const roadGeo = new THREE.PlaneGeometry(320, 1).rotateX(-Math.PI / 2);
   const signGeo = new THREE.PlaneGeometry(1, 1);
   const shopSigns = SHOPS.map((name, i) =>
     signMaterial(
@@ -1018,7 +1018,7 @@ export function createWorld(scene) {
 
     const cz = near - span / 2;
     const road = new THREE.Mesh(roadGeo, asphalt);
-    road.position.set(-15, -0.03, cz);
+    road.position.set(0, -0.03, cz);
     road.scale.z = span;
     root.add(road);
     // Leave a cross street between the ends of each block.
@@ -1070,7 +1070,8 @@ export function createWorld(scene) {
       if (prop.kind === 'lamp' && prop.distance >= start && prop.distance < start + span)
         light(prop.x, -prop.distance, Math.sign(prop.x));
     }
-    streetSign(clearOfStops(near - 13.6) ? 16.1 : -15.8, near - 13.6);
+    const signZ = -start - 9;
+    streetSign(clearOfStops(signZ) ? 16.1 : -15.8, signZ);
     if (crossing) signals();
     if (block % 3 === 0) flag(-14.45, near - 20.7);
     for (const [index, stop] of STOPS.entries()) {

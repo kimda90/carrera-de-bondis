@@ -27,6 +27,7 @@ const numbers = [
 ];
 const flags = [
   'boarding',
+  'holdAtStop',
   'waitingForSignal',
   'finished',
   'disconnected',
@@ -108,6 +109,11 @@ function validPlayer(p, slot) {
       (typeof p.lastScore?.label === 'string' &&
         p.lastScore.label.length <= 80 &&
         Number.isSafeInteger(p.lastScore.points))) &&
+    (p.lastService === null ||
+      (typeof p.lastService?.complete === 'boolean' &&
+        [p.lastService.boarded, p.lastService.alighted].every(
+          (count) => Number.isInteger(count) && count >= 0 && count <= 32,
+        ))) &&
     Array.isArray(p.pickups) &&
     p.pickups.length <= STOPS.length &&
     p.pickups.every((n) => Number.isInteger(n) && n >= 0 && n <= 32) &&

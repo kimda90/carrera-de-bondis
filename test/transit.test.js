@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Race } from '../src/race.js';
+import { Race, STOPS, TICK, TRACK_LENGTH } from '../src/race.js';
+import { CROSS_STREETS, ROAD_LIMITS } from '../src/map.js';
 import { CROSSINGS, getSignal, getWalkers } from '../src/transit.js';
 
 test('walkers cross in both directions during red and wait at either curb', () => {
@@ -63,4 +64,55 @@ test('cross traffic enters from both sides while the avenue has a red light', ()
     });
   }
   assert.equal(crossed.size, 2);
+});
+
+test('ordinary cross streets have moving cars in both directions along the route', () => {
+  const race = new Race(() => 0.5);
+  const ordinary = race.traffic.filter(car => car.cross >= CROSSINGS.length);
+  const streets = CROSS_STREETS.filter(({ distance }) =>
+    distance > 16 && distance < TRACK_LENGTH - 16 &&
+    STOPS.every(stop => Math.abs(stop.distance - distance) > 16) &&
+    !CROSSINGS.some(crossing => crossing.distance + 5 === distance));
+  assert.deepEqual(ordinary.map(car => car.distance + car.direction * 3.75), streets.map(street => street.distance));
+  assert.deepEqual(new Set(ordinary.map(car => car.direction)), new Set([-1, 1]));
+  assert.ok(new Set(ordinary.map(car => car.x)).size > 2);
+  assert.ok(new Set(ordinary.map(car => Math.abs(car.body.velocity.x))).size > 1);
+  for (const car of ordinary) {
+    assert.ok(car.x > ROAD_LIMITS.min && car.x < ROAD_LIMITS.max);
+    assert.ok(car.body.velocity.x * car.direction > 0);
+  }
+});
+
+test('ordinary cross traffic waits outside an occupied carriageway and then clears it', () => {
+  const race = new Race(() => 0.5);
+  const car = race.traffic.find(vehicle => vehicle.cross >= CROSSINGS.length && vehicle.direction === 1);
+  assert.ok(car, 'An eastbound car uses an unsignalized street.');
+  for (const other of race.traffic) {
+    if (other !== car) race.world.removeBody(other.body);
+  }
+  race.traffic = [car];
+  race.trafficOrder = [];
+  car.body.position.x = car.x = -24;
+  car.body.velocity.x = 6;
+  race.player.position.z = -car.distance;
+  for (let i = 0; i < 240; i++) race.step(TICK);
+  assert.ok(car.x > -22 && car.x + car.halfLength < -11.5);
+  assert.ok(Math.abs(car.body.velocity.x) < 0.4);
+  race.player.position.z -= 55;
+  for (let i = 0; i < 420; i++) {
+    const old = car.x;
+    race.step(TICK);
+    assert.ok(car.x >= old && car.x - old < 0.35);
+  }
+  assert.ok(car.x - car.halfLength > 11.5);
+});
+
+test('recycled avenue traffic leaves room for a car already crossing its lane', () => {
+  const race = new Race(() => 0.5);
+  const cross = race.traffic.find(car => car.cross >= CROSSINGS.length && car.direction === 1);
+  const through = race.traffic.find(car => car.cross < 0 && car.lane === 0);
+  cross.body.position.x = cross.x = -9;
+  cross.body.velocity.x = 10;
+  race.placeVehicle(through, cross.distance - 13, [cross], 1);
+  assert.ok(through.distance - through.halfLength > cross.distance + cross.halfWidth);
 });

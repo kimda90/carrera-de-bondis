@@ -30,8 +30,8 @@
             id="sound"
             class="tool"
             type="button"
-            title="Silenciar"
-            aria-label="Silenciar"
+            title="Silenciar efectos de sonido"
+            aria-label="Silenciar efectos de sonido"
             aria-pressed="true"
           ></button>
           <button
@@ -76,8 +76,8 @@
           <ol>
             <li>
               <strong>Manejá hasta Retiro</strong>
-              <span class="keyboard-guide">Acelerá con <kbd>W</kbd>, doblá con <kbd>A</kbd> y <kbd>D</kbd> y frená con <kbd>S</kbd>. También podés usar las flechas.</span>
-              <span class="touch-guide">Doblá con las flechas. Acelerá y frená con los pedales.</span>
+              <span class="keyboard-guide">Usá <kbd>W</kbd> para acelerar, <kbd>A</kbd> y <kbd>D</kbd> para doblar y <kbd>S</kbd> para frenar. También podés usar las flechas. Mantené <kbd>S</kbd> o <kbd>↓</kbd> para retroceder. Mantené <kbd>H</kbd> para la bocina o tocá <kbd>J</kbd> para el silbato.</span>
+              <span class="touch-guide">Doblá con las flechas. Mantené el freno para retroceder. Mantené la bocina o tocá el silbato.</span>
               Seguí el minimapa y cruzá la meta después de la cuarta parada.
             </li>
             <li>
@@ -112,14 +112,22 @@
               <button id="race-chat" class="hud-button" type="button" aria-label="Chat de sala" title="Chat de sala (T)" aria-haspopup="dialog" hidden>
                 <i data-icon="chat"></i>
               </button>
+              <button id="race-voice" class="hud-button" type="button" aria-label="Micrófono de la sala" aria-pressed="false" hidden></button>
               <button
                 id="horn"
                 class="hud-button"
-                aria-label="Tocar bocina"
-                title="Bocina (H)"
+                type="button"
+                data-drive="horn"
+                aria-keyshortcuts="H"
+                aria-label="Mantener para tocar bocina"
+                title="Mantené H o este botón para tocar bocina"
               >
-                <i data-icon="horn"></i></button
-              ><button
+                <i data-icon="horn"></i>
+              </button>
+              <button id="whistle" class="hud-button" type="button" aria-keyshortcuts="J" aria-label="Tocar silbato" title="Silbato (J)">
+                <i data-icon="whistle"></i>
+              </button>
+              <button
                 id="pause"
                 class="hud-button"
                 aria-label="Pausar"
@@ -127,6 +135,7 @@
               >
                 <i data-icon="pause"></i>
               </button>
+              <span id="race-voice-message" role="status"></span>
             </div>
           </div>
           <div
@@ -172,7 +181,7 @@
             </button>
           </div>
           <div>
-            <button data-drive="brake" class="brake">Frená</button
+            <button data-drive="brake" class="brake" aria-label="Frenar o dar marcha atrás">Frená / Atrás</button
             ><button data-drive="gas" class="gas">Acelerá</button>
           </div>
         </div>
@@ -207,6 +216,10 @@
           <div class="chat-heading">
             <h2 id="chat-title">Chat de sala</h2>
             <button id="chat-close" type="button">Cerrar</button>
+          </div>
+          <div id="voice-controls" hidden>
+            <button id="voice-toggle" type="button" aria-pressed="false">Activar micrófono</button>
+            <span id="voice-message" role="status"></span>
           </div>
           <p id="chat-empty">Creá una sala o unite a una para chatear.</p>
           <ol id="chat-log" role="log" aria-label="Mensajes de la sala" aria-relevant="additions"></ol>
@@ -260,7 +273,7 @@
             </div>
             <div>
               <div><kbd>S</kbd></div>
-              <span>Frenar</span>
+              <span>Frenar / Reversa</span>
             </div>
           </div>
           <div class="touch-note">
@@ -280,7 +293,7 @@
         <span class="footer-check" aria-hidden="true"></span
         ><a href="/licencias.txt">Mapa de Buenos Aires Data y licencias</a><i class="footer-line"></i
         ><span class="edition"
-          ><kbd>H</kbd> Bocina <b>/</b> <kbd>Esc</kbd> Pausa</span
+          ><kbd>H</kbd> Bocina <b>/</b> <kbd>J</kbd> Silbato <b>/</b> <kbd>Esc</kbd> Pausa</span
         >
       </footer>
     </main>
