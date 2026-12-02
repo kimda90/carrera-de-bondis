@@ -1,5 +1,7 @@
 # Carrera de Bondis
 
+[Jugá Carrera de Bondis](https://kimda90.github.io/carrera-de-bondis/)
+
 Manejá el colectivo de la línea 60 desde Constitución hasta Retiro. El recorrido arcade tiene 3 km y cuatro paradas. La avenida, sus calles laterales y la Diagonal Norte siguen el trazado del [Callejero de Buenos Aires](https://data.buenosaires.gob.ar/dataset/calles), con distancias adaptadas al juego.
 
 ## Cómo jugar
